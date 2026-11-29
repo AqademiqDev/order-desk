@@ -1,0 +1,339 @@
+"""The web app: four screens (Orders, Gemini, Listen, Library) over the desk.
+
+Runs on the producer's laptop and opens in the browser. Localhost only. There is no login:
+you pick your name, and every decision is logged with it.
+"""
+
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import FastAPI, Form, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from . import conform as cf
+from . import intake, prompts
+from .desk import Desk, DeskError
+from .settings import Settings
+from .settings import load as load_settings
+
+HERE = Path(__file__).parent
+COOKIE = "od_person"
+
+
+def create_app(settings: Settings | None = None, desk: Desk | None = None,
+               start_workers: bool = True) -> FastAPI:
+    settings = settings or load_settings()
+    desk = desk or Desk(settings)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if start_workers:
+            desk.start_workers()
+        yield
+        if start_workers:
+            desk.stop_workers()
+
+    app = FastAPI(title="Order Desk", lifespan=lifespan)
+    app.state.desk = desk
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    templates = Jinja2Templates(directory=HERE / "templates")
+    templates.env.globals["roles"] = intake.ROLES
+    templates.env.globals["old_names"] = {
+        role: ", ".join(k for k, v in intake.OLD_ROLE_NAMES.items() if v == role)
+        for role in intake.ROLES
+    }
+
+    def who(request: Request):
+        return desk.person(request.cookies.get(COOKIE))
+
+    def page(request: Request, name: str, **ctx) -> HTMLResponse:
+        ctx.setdefault("person", who(request))
+        ctx.setdefault("open_tickets", len(desk.open_tickets()))
+        ctx.setdefault("simulated", getattr(desk.generator, "simulated", False))
+        return templates.TemplateResponse(request, name, ctx)
+
+    def need_person(request: Request):
+        p = who(request)
+        if p is None:
+            return None, RedirectResponse("/?next=" + quote(str(request.url.path)), 303)
+        return p, None
+
+    # ----- people -----
+
+    @app.get("/", response_class=HTMLResponse)
+    def home(request: Request, next: str = "/orders"):
+        if who(request):
+            return RedirectResponse(next, 303)
+        return page(request, "person.html", people=settings.people, next=next)
+
+    @app.post("/person")
+    def set_person(name: str = Form(...), next: str = Form("/orders")):
+        if desk.person(name) is None:
+            return RedirectResponse("/", 303)
+        r = RedirectResponse(next if next.startswith("/") else "/orders", 303)
+        r.set_cookie(COOKIE, name, httponly=True, samesite="strict")
+        return r
+
+    @app.post("/person/clear")
+    def clear_person():
+        r = RedirectResponse("/", 303)
+        r.delete_cookie(COOKIE)
+        return r
+
+    # ----- orders -----
+
+    @app.get("/orders", response_class=HTMLResponse)
+    def orders(request: Request):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        return page(request, "orders.html", board=desk.board(), jobs=desk.jobs(),
+                    failed=desk.failed_jobs())
+
+    @app.get("/orders/new", response_class=HTMLResponse)
+    def new_order(request: Request):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        return page(request, "order_new.html", form={}, result=None,
+                    defaults=intake.DEFAULT_TARGET_LUFS)
+
+    @app.post("/orders/new", response_class=HTMLResponse)
+    async def create_order(request: Request):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        form = dict(await request.form())
+        cards = []
+        for role in intake.ROLES:
+            if role in intake.REQUIRED_ROLES or form.get(f"{role}_on"):
+                cards.append(intake.CardIn(
+                    role=role,
+                    length_value=_num(form.get(f"{role}_length"), 0.0),
+                    pool_size=int(_num(form.get(f"{role}_pool"), 0)),
+                    target_lufs=_num(form.get(f"{role}_lufs"), None),
+                    instruments=form.get(f"{role}_instruments", ""),
+                    notes=form.get(f"{role}_notes", ""),
+                ))
+        order = intake.OrderIn(
+            zone=form.get("zone", ""),
+            length_unit=form.get("length_unit", "s"),
+            tempo_bpm=_num(form.get("tempo_bpm"), None),
+            target=form.get("target", "venue"),
+            generative_on=bool(form.get("generative_on")),
+            cards=cards,
+            vibe=form.get("vibe", ""),
+            musical_key=form.get("musical_key", ""),
+            client_name=form.get("client_name", ""),
+            venue_name=form.get("venue_name", ""),
+            notes=form.get("notes", ""),
+        )
+        oid, result = desk.create_order(p, order)
+        if oid is None:
+            return page(request, "order_new.html", form=form, result=result,
+                        defaults=intake.DEFAULT_TARGET_LUFS)
+        return RedirectResponse(f"/orders/{oid}", 303)
+
+    @app.get("/orders/{oid}", response_class=HTMLResponse)
+    def order_detail(request: Request, oid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        o = desk.order(oid)
+        cards = desk.cards(oid)
+        accepted = desk.accepted_loops(oid)
+        for c in cards:
+            c["seconds"] = c["length_samples"] / intake.SAMPLE_RATE
+            c["gemini_slots"] = intake.gemini_slots(c["pool_size"])
+            c["accepted"] = sum(1 for lp in accepted if lp["role"] == c["role"])
+        mono, stereo = intake.decoded_mb([intake.CardOut(c["role"], c["length_value"],
+                                                         c["length_samples"], c["pool_size"],
+                                                         c["target_lufs"], "", "")
+                                          for c in cards])
+        takes = [dict(r) for r in desk.db.all(
+            "SELECT t.*, b.model FROM takes t JOIN batches b ON b.id=t.batch_id"
+            " WHERE t.order_id=? ORDER BY t.id", oid)]
+        batches = [dict(r) for r in desk.db.all(
+            "SELECT * FROM batches WHERE order_id=? ORDER BY id", oid)]
+        events = [dict(r) for r in desk.db.all(
+            "SELECT * FROM events WHERE order_id=? ORDER BY id DESC LIMIT 30", oid)]
+        return page(request, "order.html", o=o, cards=cards, warnings=desk.order_warnings(oid),
+                    tickets=desk.open_tickets(oid), takes=takes, batches=batches,
+                    accepted=accepted, spent=desk.spent_order(oid), mono_mb=mono,
+                    stereo_mb=stereo, events=events)
+
+    # ----- Gemini -----
+
+    @app.get("/orders/{oid}/gemini", response_class=HTMLResponse)
+    def gemini(request: Request, oid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        return page(request, "gemini.html", o=desk.order(oid), prompt=desk.draft_prompt(oid),
+                    model="lyria-3.5", n=min(2, settings.max_takes_per_request), errors=[],
+                    **_spend(desk, settings, oid))
+
+    @app.post("/orders/{oid}/gemini", response_class=HTMLResponse)
+    def gemini_send(request: Request, oid: int, prompt: str = Form(...),
+                    model: str = Form(...), n: int = Form(...)):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        try:
+            desk.request_takes(p, oid, model, n, prompt)
+        except DeskError as e:
+            return page(request, "gemini.html", o=desk.order(oid), prompt=prompt, model=model,
+                        n=n, errors=[str(e)], **_spend(desk, settings, oid))
+        return RedirectResponse(f"/orders/{oid}", 303)
+
+    # ----- Listen -----
+
+    @app.get("/listen", response_class=HTMLResponse)
+    def listen(request: Request):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        return page(request, "listen.html", tickets=desk.open_tickets(), jobs=desk.jobs())
+
+    @app.get("/listen/{tid}", response_class=HTMLResponse)
+    def ticket(request: Request, tid: int, error: str = ""):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        try:
+            t = desk.ticket(tid)
+        except DeskError:
+            return RedirectResponse("/listen", 303)
+        o = desk.order(t["order_id"])
+        ctx = {"t": t, "o": o, "error": error, "cards": desk.cards(o["id"])}
+        if t["kind"] == "take_audition":
+            ctx["batch"] = dict(desk.db.one("SELECT * FROM batches WHERE id=?", t["ref_id"]))
+            ctx["takes"] = [dict(r) for r in desk.db.all(
+                "SELECT * FROM takes WHERE batch_id=? ORDER BY id", t["ref_id"])]
+        elif t["kind"] == "stem_pick":
+            splits = [dict(r) for r in desk.db.all(
+                "SELECT * FROM splits WHERE take_id=? ORDER BY id", t["ref_id"])]
+            ctx["visible"] = [s for s in splits if not s["hidden"]]
+            ctx["hidden"] = [s for s in splits if s["hidden"]]
+        else:
+            loops = desk.loops_for_take(t["ref_id"])
+            for lp in loops:
+                lp["role_flags"] = desk.role_flags(lp) if lp["status"] == "review" else []
+                if lp["length_samples"]:
+                    lp["seconds"] = lp["length_samples"] / intake.SAMPLE_RATE
+            ctx["loops"] = loops
+        return page(request, f"ticket_{t['kind']}.html", **ctx)
+
+    @app.post("/listen/{tid}")
+    async def ticket_submit(request: Request, tid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        form = await request.form()
+        try:
+            t = desk.ticket(tid)
+            if t["kind"] == "take_audition":
+                keep = {int(k[5:]): v == "keep" for k, v in form.items() if k.startswith("take_")}
+                desk.decide_takes(p, tid, keep)
+            elif t["kind"] == "stem_pick":
+                ids = [int(k[6:]) for k in form.keys() if k.startswith("split_")]
+                picks = {i: ((form.get(f"role_{i}") or "") if form.get(f"use_{i}") else None)
+                         for i in ids}
+                desk.pick_stems(p, tid, picks)
+            else:
+                accept = {int(k[5:]): v == "accept" for k, v in form.items()
+                          if k.startswith("loop_")}
+                desk.review_loops(p, tid, accept)
+        except DeskError as e:
+            return RedirectResponse(f"/listen/{tid}?error=" + quote(str(e)), 303)
+        return RedirectResponse("/listen", 303)
+
+    # ----- Library -----
+
+    @app.get("/library", response_class=HTMLResponse)
+    def library(request: Request, role: str = "", order: str = ""):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        loops = desk.accepted_loops(int(order) if order.isdigit() else None)
+        if role:
+            loops = [lp for lp in loops if lp["role"] == role]
+        approvals = {r["loop_id"]: r for r in _ledger_rows(desk)}
+        for lp in loops:
+            lp["seconds"] = lp["length_samples"] / intake.SAMPLE_RATE
+            lp["ledger"] = approvals.get(lp["id"])
+        return page(request, "library.html", loops=loops, role=role, order=order)
+
+    @app.get("/library/ledger.jsonl")
+    def ledger_file():
+        path = settings.ledger_jsonl
+        if not path.exists():
+            return Response("", media_type="application/x-ndjson")
+        return FileResponse(path, media_type="application/x-ndjson", filename="ledger.jsonl")
+
+    # ----- audio -----
+
+    @app.get("/audio/take/{i}")
+    def audio_take(i: int):
+        return _file(desk, desk.db.one("SELECT path FROM takes WHERE id=?", i))
+
+    @app.get("/audio/split/{i}")
+    def audio_split(i: int):
+        return _file(desk, desk.db.one("SELECT path FROM splits WHERE id=?", i))
+
+    @app.get("/audio/loop/{i}")
+    def audio_loop(i: int, view: str = "loop"):
+        row = desk.db.one("SELECT path FROM loops WHERE id=?", i)
+        if view == "loop":
+            return _file(desk, row)
+        if row is None or not row["path"] or not desk.abs(row["path"]).exists():
+            return Response(status_code=404)
+        x, _ = cf.load(desk.abs(row["path"]))
+        y = cf.join_preview(x) if view == "join" else cf.tiled(x, 3)
+        return Response(cf.to_wav_bytes(y), media_type="audio/wav")
+
+    @app.get("/api/status")
+    def status():
+        return JSONResponse({"open_tickets": len(desk.open_tickets()),
+                             "jobs": [{"id": j["id"], "kind": j["kind"], "status": j["status"]}
+                                      for j in desk.jobs()]})
+
+    return app
+
+
+def _num(v, default):
+    try:
+        return float(v) if v not in (None, "") else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _spend(desk: Desk, settings: Settings, oid: int) -> dict:
+    return {
+        "models": prompts.MODELS,
+        "spent_order": desk.spent_order(oid),
+        "spent_today": desk.spent_today(),
+        "cap_order": settings.cap_order_usd,
+        "cap_day": settings.cap_day_usd,
+        "max_takes": settings.max_takes_per_request,
+    }
+
+
+def _file(desk: Desk, row):
+    if row is None or not row["path"]:
+        return Response(status_code=404)
+    path = desk.abs(row["path"])
+    if not path.exists():
+        return Response("This file has been set aside.", status_code=404)
+    return FileResponse(path, media_type="audio/wav")
+
+
+def _ledger_rows(desk: Desk) -> list[dict]:
+    return [json.loads(r["entry_json"]) for r in desk.db.all("SELECT entry_json FROM ledger")]
+

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% set nav = 'orders' %}
+{% block title %}New order{% endblock %}
+{% block body %}
+<h1>New order</h1>
+<p class="dim">A short form for one zone. Lengths and pools are checked against the Prism engine's stem rules when you save.</p>
+{% if result and result.errors %}
+<div class="notice bad"><strong>Not saved yet:</strong><ul>{% for e in result.errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+{% endif %}
+<form method="post" action="/orders/new">
+<div class="card">
+  <div class="row">
+    <div><label>Zone</label><input type="text" name="zone" value="{{ form.zone or '' }}" placeholder="Lobby" required></div>
+    <div><label>Key</label><input type="text" name="musical_key" value="{{ form.musical_key or '' }}" placeholder="D major"></div>
+    <div><label>Tempo (BPM)</label><input type="number" step="any" name="tempo_bpm" value="{{ form.tempo_bpm or '' }}" placeholder="72"></div>
+    <div><label>Loop lengths in</label>
+      <select name="length_unit">
+        <option value="s" {{ 'selected' if form.length_unit != 'beats' }}>whole seconds</option>
+        <option value="beats" {{ 'selected' if form.length_unit == 'beats' }}>beats at the tempo</option>
+      </select></div>
+  </div>
+  <label>Vibe</label>
+  <textarea name="vibe" rows="2" placeholder="Warm, unhurried hotel lobby in the late afternoon">{{ form.vibe or '' }}</textarea>
+  <div class="row">
+    <div><label>Target</label>
+      <select name="target">
+        <option value="venue" {{ 'selected' if form.target != 'phone' }}>Venue</option>
+        <option value="phone" {{ 'selected' if form.target == 'phone' }}>Phone app</option>
+      </select></div>
+    <div><label>Generative audio</label>
+      <label style="display:flex;gap:6px;color:var(--ink);font-size:15px">
+        <input type="checkbox" name="generative_on" value="1" {{ 'checked' if form.generative_on or not form }}> On: the Gemini lane is open</label></div>
+    <div><label>Client name (never sent)</label><input type="text" name="client_name" value="{{ form.client_name or '' }}"></div>
+    <div><label>Venue name (never sent)</label><input type="text" name="venue_name" value="{{ form.venue_name or '' }}"></div>
+  </div>
+  <p class="dim" style="font-size:13px;margin:6px 0 0">The client and venue names stay on this laptop. A prompt that contains either is refused before anything is sent.</p>
+</div>
+
+<h2>Stem cards</h2>
+<p class="dim">One card per engine role. Every loop in a role has the same length; a pool holds up to 4 stems, and one place always stays for a factory stem.</p>
+<table class="cards">
+  <tr><th>Role</th><th>Use</th><th>Length</th><th>Pool</th><th>Target LUFS</th><th>Instruments</th><th>Notes</th></tr>
+  {% for role in roles %}
+  {% set req = role in ('bed', 'sub') %}
+  <tr>
+    <td><strong>{{ role }}</strong>{% if old_names[role] %}<div class="dim" style="font-size:12px">was {{ old_names[role] }}</div>{% endif %}</td>
+    <td>{% if req %}<span class="dim">always</span>{% else %}<input type="checkbox" name="{{ role }}_on" value="1" {{ 'checked' if form.get(role ~ '_on') }}>{% endif %}</td>
+    <td><input type="number" step="any" min="1" name="{{ role }}_length" value="{{ form.get(role ~ '_length', '') }}"></td>
+    <td><input type="number" min="1" max="4" name="{{ role }}_pool" value="{{ form.get(role ~ '_pool', '3') }}"></td>
+    <td><input type="number" step="0.5" name="{{ role }}_lufs" value="{{ form.get(role ~ '_lufs', defaults[role]) }}"></td>
+    <td><input type="text" name="{{ role }}_instruments" value="{{ form.get(role ~ '_instruments', '') }}"></td>
+    <td><input type="text" name="{{ role }}_notes" value="{{ form.get(role ~ '_notes', '') }}"></td>
+  </tr>
+  {% endfor %}
+</table>
+<p class="dim" style="font-size:13px">Lengths: 30 s or shorter, coprime across the zone (for example 29, 23, 19, 17 and 13 s). Target LUFS are provisional balance targets at the neutral state; the engine sets the room's overall level itself.</p>
+<label>Notes</label><textarea name="notes" rows="2">{{ form.notes or '' }}</textarea>
+<p><button type="submit">Save order</button> <a class="button quiet" href="/orders">Cancel</a></p>
+</form>
+{% endblock %}

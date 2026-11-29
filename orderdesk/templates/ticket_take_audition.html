@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% set nav = 'listen' %}
+{% block title %}Take audition{% endblock %}
+{% block body %}
+<div class="dim"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
+<h1>Take audition</h1>
+<p class="dim">{{ takes|length }} take{{ 's' if takes|length != 1 }} · {{ batch.model }}{% if batch.simulated %} · test data{% endif %}. Keep the takes worth splitting; tossed takes are set aside, not deleted.</p>
+{% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
+<div class="card"><label>Prompt</label>{{ batch.prompt }}</div>
+<form method="post" action="/listen/{{ t.id }}">
+<table>
+  <tr><th>Take</th><th>Listen</th><th>Length</th><th>Decision</th></tr>
+  {% for tk in takes %}
+  <tr><td>Take {{ '%02d'|format(loop.index) }}<div class="dim mono" style="font-size:11px">{{ tk.sha256[:12] }}</div></td>
+    <td><audio controls preload="none" src="/audio/take/{{ tk.id }}"></audio></td>
+    <td>{{ (tk.duration_s // 60)|int }}:{{ '%02d'|format((tk.duration_s % 60)|int) }}</td>
+    <td class="choice">
+      <label><input type="radio" name="take_{{ tk.id }}" value="keep" required> Keep</label>
+      <label><input type="radio" name="take_{{ tk.id }}" value="toss"> Toss</label></td></tr>
+  {% endfor %}
+</table>
+<p><button type="submit">Submit picks</button></p>
+</form>
+{% endblock %}

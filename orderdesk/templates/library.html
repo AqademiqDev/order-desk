@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% set nav = 'library' %}
+{% block title %}Library{% endblock %}
+{% block body %}
+<div style="display:flex;align-items:center;justify-content:space-between">
+  <h1>Library</h1><a class="button quiet" href="/library/ledger.jsonl">Download the ledger</a></div>
+<form method="get" action="/library" class="row" style="align-items:end;margin-bottom:12px">
+  <div><label>Role</label><select name="role"><option value="">every role</option>
+    {% for r in roles %}<option value="{{ r }}" {{ 'selected' if r == role }}>{{ r }}</option>{% endfor %}</select></div>
+  <div><label>Order</label><input type="text" name="order" value="{{ order }}" placeholder="any"></div>
+  <div><button type="submit" class="quiet">Filter</button></div>
+</form>
+{% if loops %}
+{% for lp in loops %}
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:baseline">
+    <strong>{{ lp.role }} · loop {{ lp.id }}</strong>
+    <span><span class="pill">{{ lp.origin }}</span>{% if lp.simulated %} <span class="pill">test data</span>{% endif %}</span>
+  </div>
+  <div class="row" style="margin-top:6px">
+    <div style="flex:2 1 360px">
+      <audio controls preload="none" src="/audio/loop/{{ lp.id }}?view=thrice"></audio>
+      <table class="readings">
+        <tr><td>Order</td><td><a href="/orders/{{ lp.order_id }}">{{ lp.zone }} #{{ lp.order_id }}</a> · take {{ lp.take_id }} · {{ lp.stem_name }} stem</td></tr>
+        <tr><td>Model</td><td>{{ lp.model }}{% if lp.ledger %} · generated {{ lp.ledger.generated_at[:16].replace('T',' ') }}{% endif %}</td></tr>
+        <tr><td>Prompt</td><td>{{ lp.prompt }}</td></tr>
+        <tr><td>Approved</td><td>{{ lp.decided_by }}{% if lp.ledger %} ({{ lp.ledger.approver_role }}) · {{ lp.ledger.approved_at[:16].replace('T',' ') }}{% endif %}</td></tr>
+      </table>
+    </div>
+    <div style="flex:1 1 280px">
+      <table class="readings">
+        <tr><td>Length</td><td class="mono">{{ '%.3f'|format(lp.seconds) }} s · {{ lp.length_samples }}</td></tr>
+        <tr><td>Format</td><td class="mono">48 kHz · 24-bit · {{ 'stereo' if lp.channels == 2 else 'mono' }}</td></tr>
+        <tr><td>Loudness</td><td class="mono">{{ lp.readings.lufs }} LUFS · {{ lp.readings.true_peak_dbtp }} dBTP</td></tr>
+        <tr><td>Loop</td><td class="mono">{{ lp.sha256[:16] }}</td></tr>
+        {% if lp.ledger %}
+        <tr><td>Split</td><td class="mono">{{ lp.ledger.split.sha256[:16] }}</td></tr>
+        <tr><td>Take</td><td class="mono">{{ lp.ledger.take.sha256[:16] }}</td></tr>
+        {% endif %}
+      </table>
+    </div>
+  </div>
+</div>
+{% endfor %}
+{% else %}
+<div class="card">No accepted loops{{ ' for this filter' if role or order }} yet.</div>
+{% endif %}
+{% endblock %}

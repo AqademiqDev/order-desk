@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% set nav = 'listen' %}
+{% block title %}Listen{% endblock %}
+{% block watch %}1{% endblock %}
+{% block body %}
+<h1>Listen</h1>
+<p class="dim">Headphones on. Each ticket is one listening job; a waiting ticket holds back only its own stems.</p>
+{% set names = {'take_audition': 'Take audition', 'stem_pick': 'Stem pick', 'loop_review': 'Loop review'} %}
+{% set what = {'take_audition': 'Keep or toss each take. Keepers are split for you.',
+               'stem_pick': 'Tick the split stems worth using and give each a role.',
+               'loop_review': 'Hear each loop go round its join, then accept or reject it.'} %}
+{% if tickets %}
+<table>
+  <tr><th>Ticket</th><th>Order</th><th>What you do</th><th>Waiting since</th></tr>
+  {% for t in tickets %}
+  <tr><td><a href="/listen/{{ t.id }}"><strong>{{ names[t.kind] }}</strong></a></td>
+    <td>{{ t.zone }} <span class="dim">#{{ t.order_id }}</span></td>
+    <td>{{ what[t.kind] }}</td>
+    <td class="dim">{{ t.created_at[11:16] }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}
+<div class="card">Nothing waiting for you.{% if jobs %} The machine is working on {{ jobs|length }} step{{ 's' if jobs|length != 1 }}; tickets appear here when they are ready.{% endif %}</div>
+{% endif %}
+{% endblock %}

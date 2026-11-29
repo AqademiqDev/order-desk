@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{% block title %}Order Desk{% endblock %} · Order Desk</title>
+  <link rel="stylesheet" href="/static/od.css">
+</head>
+<body data-watch="{% block watch %}0{% endblock %}">
+<header>
+  <span class="brand">Order Desk</span>
+  {% if person %}
+  <nav>
+    <a href="/orders" class="{{ 'on' if nav == 'orders' }}">Orders</a>
+    <a href="/listen" class="{{ 'on' if nav == 'listen' }}">Listen
+      <span id="listen-badge" class="badge {{ 'zero' if not open_tickets }}">{{ open_tickets }}</span></a>
+    <a href="/library" class="{{ 'on' if nav == 'library' }}">Library</a>
+  </nav>
+  <span class="who">{{ person.name }} · {{ person.role }}
+    <form method="post" action="/person/clear" style="display:inline">
+      <button class="quiet" type="submit">Change</button></form></span>
+  {% endif %}
+</header>
+{% if simulated %}
+<div class="sim">Test data: takes come from the fake generator. Nothing is sent to Gemini and nothing is charged; costs shown are what real takes would cost.</div>
+{% endif %}
+<main>
+{% block body %}{% endblock %}
+</main>
+<script src="/static/od.js"></script>
+</body>
+</html>

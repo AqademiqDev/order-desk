@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% set nav = 'orders' %}
+{% block title %}{{ o.zone }}{% endblock %}
+{% block watch %}1{% endblock %}
+{% block body %}
+<div class="dim">Order {{ o.id }} · created {{ o.created_at[:16].replace('T',' ') }} by {{ o.created_by }}</div>
+<div style="display:flex;align-items:center;justify-content:space-between">
+  <h1>{{ o.zone }}</h1>
+  {% if o.generative_on %}<a class="button" href="/orders/{{ o.id }}/gemini">Gemini takes</a>
+  {% else %}<span class="pill">Generative audio off: the Gemini lane is closed</span>{% endif %}
+</div>
+<div class="card">
+  <div class="row">
+    <div><label>Key</label>{{ o.musical_key or '—' }}</div>
+    <div><label>Tempo</label>{{ ('%g BPM'|format(o.tempo_bpm)) if o.tempo_bpm else '—' }}</div>
+    <div><label>Target</label>{{ o.target }}</div>
+    <div><label>Spent</label><span class="mono">USD {{ '%.2f'|format(spent) }}</span></div>
+  </div>
+  {% if o.vibe %}<label>Vibe</label>{{ o.vibe }}{% endif %}
+</div>
+{% if warnings %}<div class="notice warn"><ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>{% endif %}
+{% if tickets %}<div class="notice">{{ tickets|length }} listening ticket{{ 's' if tickets|length != 1 }} waiting. <a href="/listen">Open Listen</a></div>{% endif %}
+
+<h2>Stem cards</h2>
+<table>
+  <tr><th>Role</th><th>Length</th><th>Samples</th><th>Pool</th><th>Gemini places</th><th>Accepted</th><th>Target</th><th>Instruments</th></tr>
+  {% for c in cards %}
+  <tr><td><strong>{{ c.role }}</strong></td>
+    <td>{{ '%g'|format(c.length_value) }} {{ 's' if o.length_unit == 's' else 'beats' }} <span class="dim">({{ '%.3f'|format(c.seconds) }} s)</span></td>
+    <td class="mono">{{ c.length_samples }}</td><td>{{ c.pool_size }}</td><td>{{ c.gemini_slots }}</td>
+    <td>{{ c.accepted }}</td><td class="mono">{{ c.target_lufs }} LUFS</td><td>{{ c.instruments }}</td></tr>
+  {% endfor %}
+</table>
+<p class="dim" style="font-size:13px">Full pools decode to {{ '%.1f'|format(mono_mb) }} MB mono, {{ '%.1f'|format(stereo_mb) }} MB stereo in the engine.</p>
+
+<h2>Takes</h2>
+{% if takes %}
+<table>
+  <tr><th>Take</th><th>Model</th><th>Length</th><th>Format</th><th>Status</th><th>Fingerprint</th></tr>
+  {% for t in takes %}
+  <tr><td>{{ t.id }}</td><td>{{ t.model }}</td><td>{{ '%.0f'|format(t.duration_s) }} s</td><td>{{ t.source_format }}</td>
+    <td>{{ t.status }}{% if t.decided_by %} <span class="dim">· {{ t.decided_by }}</span>{% endif %}</td>
+    <td class="mono dim">{{ t.sha256[:12] }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="dim">No takes yet.</p>{% endif %}
+
+<h2>Accepted loops</h2>
+{% if accepted %}
+<table>
+  <tr><th>Loop</th><th>Role</th><th>From</th><th>LUFS</th><th>Peak</th><th>Accepted by</th></tr>
+  {% for lp in accepted %}
+  <tr><td><a href="/library?order={{ o.id }}">{{ lp.id }}</a></td><td>{{ lp.role }}</td><td>take {{ lp.take_id }} · {{ lp.stem_name }}</td>
+    <td class="mono">{{ lp.readings.lufs }}</td><td class="mono">{{ lp.readings.true_peak_dbtp }} dBTP</td><td>{{ lp.decided_by }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="dim">None yet.</p>{% endif %}
+
+<h2>Log</h2>
+<table>{% for e in events %}<tr><td class="dim mono">{{ e.at[:19].replace('T',' ') }}</td><td>{{ e.person }}</td><td>{{ e.what }}</td></tr>{% endfor %}</table>
+{% endblock %}

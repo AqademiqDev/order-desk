@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% set nav = 'listen' %}
+{% block title %}Stem pick{% endblock %}
+{% block body %}
+<div class="dim"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
+<h1>Stem pick · take {{ t.ref_id }}</h1>
+<p class="dim">Tick the stems worth using and choose the role each will play. The role shown is only a starting suggestion; nothing is ticked for you. Ticked stems become loops at the role's length.</p>
+{% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
+<form method="post" action="/listen/{{ t.id }}">
+<table>
+  <tr><th>Use</th><th>Stem</th><th>Listen</th><th>Level</th><th>Role</th></tr>
+  {% for s in visible %}
+  <tr><td><input type="hidden" name="split_{{ s.id }}" value="1"><input type="checkbox" name="use_{{ s.id }}" value="1"></td>
+    <td><strong>{{ s.stem_name }}</strong></td>
+    <td><audio controls preload="none" src="/audio/split/{{ s.id }}"></audio></td>
+    <td class="mono">{{ s.rms_dbfs }} dBFS</td>
+    <td><select name="role_{{ s.id }}">
+      <option value="">choose a role</option>
+      {% for c in cards %}<option value="{{ c.role }}" {{ 'selected' if c.role == s.suggested_role }}>{{ c.role }}</option>{% endfor %}
+    </select></td></tr>
+  {% endfor %}
+  {% for s in hidden %}<input type="hidden" name="split_{{ s.id }}" value="1">{% endfor %}
+</table>
+{% if hidden %}<p class="dim" style="font-size:13px">Near silent, so hidden: {% for s in hidden %}{{ s.stem_name }} ({{ s.rms_dbfs }} dBFS){{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+<p><button type="submit">Submit picks</button></p>
+</form>
+{% endblock %}

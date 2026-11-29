@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% set nav = 'orders' %}
+{% block title %}Gemini · {{ o.zone }}{% endblock %}
+{% block body %}
+<div class="dim"><a href="/orders/{{ o.id }}">{{ o.zone }}</a> · Gemini lane</div>
+<h1>Gemini takes</h1>
+{% if errors %}<div class="notice bad"><strong>Not sent.</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+<form method="post" action="/orders/{{ o.id }}/gemini" class="card">
+  <label>Prompt (drafted from the order; edit freely)</label>
+  <textarea name="prompt" rows="6">{{ prompt }}</textarea>
+  <p class="dim" style="font-size:13px">Instrumental only. No client or venue name may appear: the desk checks before sending.</p>
+  <div class="row">
+    <div><label>Model</label>
+      <select name="model" id="model">
+        {% for id, m in models.items() %}
+        <option value="{{ id }}" data-price="{{ m[1] }}" {{ 'selected' if id == model }}>{{ m[0] }} · {{ id }} · USD {{ '%.2f'|format(m[1]) }}</option>
+        {% endfor %}
+      </select></div>
+    <div><label>Takes (1 to {{ max_takes }})</label><input type="number" id="n" name="n" min="1" max="{{ max_takes }}" value="{{ n }}"></div>
+    <div><label>Cost</label><strong class="mono" id="cost"></strong></div>
+  </div>
+  <table class="readings" style="margin-top:12px">
+    <tr><td>This order</td><td class="mono">USD {{ '%.2f'|format(spent_order) }} of USD {{ '%.2f'|format(cap_order) }}</td></tr>
+    <tr><td>Today</td><td class="mono">USD {{ '%.2f'|format(spent_today) }} of USD {{ '%.2f'|format(cap_day) }}</td></tr>
+  </table>
+  <p><button type="submit">Send</button> <a class="button quiet" href="/orders/{{ o.id }}">Back</a></p>
+</form>
+<p class="dim" style="font-size:13px">Every raw take is kept and fingerprinted: Lyria can't make the same take twice. Takes arrive as a ticket on the Listen screen.</p>
+<script>
+  const m = document.getElementById("model"), n = document.getElementById("n"), c = document.getElementById("cost");
+  function upd() { const p = parseFloat(m.selectedOptions[0].dataset.price); c.textContent = "USD " + (p * (parseInt(n.value) || 0)).toFixed(2); }
+  m.addEventListener("change", upd); n.addEventListener("input", upd); upd();
+</script>
+{% endblock %}

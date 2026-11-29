@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% set nav = 'orders' %}
+{% block title %}Orders{% endblock %}
+{% block watch %}1{% endblock %}
+{% block body %}
+<div style="display:flex;align-items:center;justify-content:space-between">
+  <h1>Orders</h1><a class="button" href="/orders/new">New order</a></div>
+{% if board %}
+<table>
+  <tr><th>#</th><th>Zone</th><th>Target</th><th>Generative</th><th>Waiting on</th><th>Accepted</th><th>Spent</th><th>Created</th></tr>
+  {% for o in board %}
+  <tr>
+    <td><a href="/orders/{{ o.id }}">{{ o.id }}</a></td>
+    <td><a href="/orders/{{ o.id }}">{{ o.zone }}</a></td>
+    <td>{{ o.target }}</td>
+    <td>{{ 'on' if o.generative_on else 'off' }}</td>
+    <td>{% if o.tickets %}<a href="/listen">{{ o.waiting }}</a>{% else %}{{ o.waiting }}{% endif %}</td>
+    <td>{{ o.accepted }}</td>
+    <td class="mono">USD {{ '%.2f'|format(o.spent) }}</td>
+    <td class="dim">{{ o.created_at[:16].replace('T', ' ') }} · {{ o.created_by }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<div class="card">No orders yet. Start one with <a href="/orders/new">New order</a>.</div>
+{% endif %}
+{% if jobs %}
+<h2>The machine is working on</h2>
+<table>{% for j in jobs %}<tr><td>{{ j.kind }}</td><td>{{ j.status }}</td><td class="dim">{{ j.created_at[11:19] }}</td></tr>{% endfor %}</table>
+{% endif %}
+{% if failed %}
+<h2>Failed steps</h2>
+<table>{% for j in failed %}<tr><td>{{ j.kind }} #{{ j.id }}</td><td class="mono" style="white-space:pre-wrap">{{ j.error }}</td></tr>{% endfor %}</table>
+{% endif %}
+{% endblock %}

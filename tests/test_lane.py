@@ -1,0 +1,217 @@
+"""The Gemini lane end to end on test data: order, takes, keep or toss, split, pick, conform,
+review, ledger."""
+
+import json
+
+import pytest
+
+from orderdesk import conform as cf
+from orderdesk import ledger
+from orderdesk.desk import Desk, DeskError
+
+from .conftest import OPERATOR, PRODUCER, lobby_order
+
+
+def one_ticket(desk, kind):
+    ts = [t for t in desk.open_tickets() if t["kind"] == kind]
+    assert len(ts) == 1, desk.jobs(active_only=False)
+    return ts[0]
+
+
+def run_to_review(desk, oid, n=2):
+    desk.request_takes(OPERATOR, oid, "lyria-3.5", n, desk.draft_prompt(oid))
+    desk.drain()
+    t = one_ticket(desk, "take_audition")
+    takes = desk.db.all("SELECT id FROM takes WHERE batch_id=? ORDER BY id", t["ref_id"])
+    keep = {takes[0]["id"]: True, **{r["id"]: False for r in takes[1:]}}
+    desk.decide_takes(OPERATOR, t["id"], keep)
+    desk.drain()
+    pick = one_ticket(desk, "stem_pick")
+    splits = {r["stem_name"]: r for r in desk.db.all(
+        "SELECT * FROM splits WHERE take_id=?", pick["ref_id"])}
+    picks = {r["id"]: None for r in splits.values()}
+    picks[splits["piano"]["id"]] = "bed"
+    picks[splits["bass"]["id"]] = "sub"
+    picks[splits["other"]["id"]] = "air"
+    desk.pick_stems(OPERATOR, pick["id"], picks)
+    desk.drain()
+    return one_ticket(desk, "loop_review"), splits
+
+
+def test_new_order_to_accepted_loops(desk, order_id):
+    review, splits = run_to_review(desk, order_id)
+    assert splits["vocals"]["hidden"] == 1  # The empty vocals stem of an instrumental take.
+    loops = desk.loops_for_take(review["ref_id"])
+    assert {lp["role"] for lp in loops} == {"bed", "sub", "air"}
+    for lp in loops:
+        assert lp["status"] == "review"
+        card = desk.card(order_id, lp["role"])
+        assert lp["length_samples"] == card["length_samples"]
+        assert lp["sample_rate"] == 48000
+        assert lp["origin"] == "gemini"
+        info = cf.sf.info(str(desk.abs(lp["path"])))
+        assert info.frames == card["length_samples"] and info.subtype == "PCM_24"
+    decisions = {lp["id"]: lp["role"] != "air" for lp in loops}
+    desk.review_loops(PRODUCER, review["id"], decisions)
+
+    accepted = desk.accepted_loops(order_id)
+    assert {lp["role"] for lp in accepted} == {"bed", "sub"}
+    rejected = [lp for lp in desk.loops_for_take(review["ref_id"]) if lp["status"] == "rejected"]
+    assert len(rejected) == 1 and not desk.abs(rejected[0]["path"]).exists()
+    assert not desk.open_tickets()
+
+
+def test_ledger_rows_are_complete_and_match_the_files(desk, order_id, settings):
+    review, _ = run_to_review(desk, order_id)
+    loops = desk.loops_for_take(review["ref_id"])
+    desk.review_loops(PRODUCER, review["id"], {lp["id"]: True for lp in loops})
+    rows = ledger.entries(desk.db)
+    assert len(rows) == 3
+    for row in rows:
+        assert row["origin"] == "gemini"
+        assert row["model"] == "lyria-3.5"
+        assert row["prompt"] and row["generated_at"] and row["simulated"] is True
+        assert row["approved_by"] == "Ridhwan" and row["approver_role"] == "producer"
+        assert row["sha256"] == cf.sha256_file(desk.abs(row["file"]))
+        assert row["take"]["sha256"] == cf.sha256_file(desk.abs(row["take"]["file"]))
+        assert row["processing"]["length_samples"] == row["length_samples"]
+    # The JSONL mirror holds the same rows, readable without the app.
+    mirror = [json.loads(line) for line in settings.ledger_jsonl.read_text().splitlines()]
+    assert [r["loop_id"] for r in mirror] == [r["loop_id"] for r in rows]
+
+
+def test_tossed_takes_are_set_aside_not_deleted(desk, order_id, settings):
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, desk.draft_prompt(order_id))
+    desk.drain()
+    t = one_ticket(desk, "take_audition")
+    takes = desk.db.all("SELECT * FROM takes WHERE batch_id=?", t["ref_id"])
+    desk.decide_takes(OPERATOR, t["id"], {r["id"]: False for r in takes})
+    for r in takes:
+        assert not desk.abs(r["path"]).exists()
+        moved = settings.set_aside_dir / r["path"]
+        assert moved.exists() and cf.sha256_file(moved) == r["sha256"]
+    assert not desk.jobs()  # Nothing to split.
+
+
+def test_every_take_must_be_decided(desk, order_id):
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, desk.draft_prompt(order_id))
+    desk.drain()
+    t = one_ticket(desk, "take_audition")
+    first = desk.db.one("SELECT id FROM takes WHERE batch_id=?", t["ref_id"])["id"]
+    with pytest.raises(DeskError, match="every take"):
+        desk.decide_takes(OPERATOR, t["id"], {first: True})
+
+
+def test_the_gemini_lane_is_closed_when_generative_audio_is_off(desk):
+    oid, _ = desk.create_order(PRODUCER, lobby_order(generative_on=False))
+    with pytest.raises(DeskError, match="lane is closed"):
+        desk.request_takes(OPERATOR, oid, "lyria-3.5", 1, "Calm pads. Instrumental only.")
+
+
+def test_a_prompt_naming_the_client_or_venue_is_refused(desk, order_id):
+    for prompt in ["Music for acme hotels lobby", "The GRAND   plaza at dusk"]:
+        with pytest.raises(DeskError, match="No client or venue name"):
+            desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, prompt)
+    assert desk.db.one("SELECT COUNT(*) n FROM batches")["n"] == 0
+    # The drafted prompt never contains them.
+    assert not desk.check_request(order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+
+
+def test_caps_refuse_before_any_call(desk, order_id):
+    # Order cap 0.40: five full takes (0.40) fit, a sixth does not.
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 4, desk.draft_prompt(order_id))
+    desk.request_takes(OPERATOR, order_id, "lyria-3-clip-preview", 2, desk.draft_prompt(order_id))
+    with pytest.raises(DeskError, match="over its cap"):
+        desk.request_takes(OPERATOR, order_id, "lyria-3-clip-preview", 1,
+                           desk.draft_prompt(order_id))
+    # Day cap 0.60 across orders.
+    other, _ = desk.create_order(PRODUCER, lobby_order(zone="Lounge"))
+    desk.request_takes(OPERATOR, other, "lyria-3.5", 2, desk.draft_prompt(other))
+    with pytest.raises(DeskError, match="daily cap"):
+        desk.request_takes(OPERATOR, other, "lyria-3.5", 1, desk.draft_prompt(other))
+    assert desk.db.one("SELECT COUNT(*) n FROM batches")["n"] == 3
+
+
+def test_takes_per_request_limit(desk, order_id):
+    with pytest.raises(DeskError, match="1 to 4 takes"):
+        desk.request_takes(OPERATOR, order_id, "lyria-3-clip-preview", 5, "Calm. Instrumental.")
+
+
+def test_two_heavy_jobs_never_run_at_once(desk, order_id):
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 3, desk.draft_prompt(order_id))
+    desk.drain()
+    t = one_ticket(desk, "take_audition")
+    takes = desk.db.all("SELECT id FROM takes WHERE batch_id=?", t["ref_id"])
+    desk.decide_takes(OPERATOR, t["id"], {r["id"]: True for r in takes})
+    assert len([j for j in desk.jobs() if j["kind"] == "split"]) == 3
+    desk.start_workers()
+    # A second heavy worker, as if two were started by mistake: the lock still holds.
+    import threading
+    extra = threading.Thread(target=desk.drain)
+    extra.start()
+    extra.join(120)
+    from orderdesk.desk import wait_idle
+    wait_idle(desk, 120)
+    desk.stop_workers()
+    assert desk.heavy_max_seen == 1
+    assert len([t for t in desk.open_tickets() if t["kind"] == "stem_pick"]) == 3
+
+
+def test_resume_after_a_stop_keeps_every_decision(settings, order_id, desk):
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, desk.draft_prompt(order_id))
+    desk.drain()
+    t = one_ticket(desk, "take_audition")
+    takes = desk.db.all("SELECT id FROM takes WHERE batch_id=? ORDER BY id", t["ref_id"])
+    desk.decide_takes(OPERATOR, t["id"], {takes[0]["id"]: True, takes[1]["id"]: False})
+    # The app stops while the split is running.
+    job = desk._claim(True)
+    assert job["kind"] == "split"
+    del desk
+
+    again = Desk(settings)
+    assert [j["status"] for j in again.jobs()] == ["queued"]
+    again.drain()
+    assert one_ticket(again, "stem_pick")["ref_id"] == takes[0]["id"]
+    statuses = {r["id"]: r["status"] for r in again.db.all("SELECT * FROM takes")}
+    assert statuses == {takes[0]["id"]: "kept", takes[1]["id"]: "tossed"}
+    assert again.db.one("SELECT COUNT(*) n FROM events WHERE what='takes decided'")["n"] == 1
+
+
+def test_role_flags_tell_when_the_gemini_places_are_full(desk):
+    from orderdesk.intake import CardIn
+    oid, _ = desk.create_order(PRODUCER, lobby_order(cards=[CardIn("bed", 13, 2),
+                                                            CardIn("sub", 11, 2),
+                                                            CardIn("air", 5, 2)]))
+    review, _ = run_to_review(desk, oid)
+    bed = [lp for lp in desk.loops_for_take(review["ref_id"]) if lp["role"] == "bed"][0]
+    assert not [f for f in desk.role_flags(bed) if "Gemini loop" in f]
+    desk.review_loops(PRODUCER, review["id"],
+                      {lp["id"]: True for lp in desk.loops_for_take(review["ref_id"])})
+    review2, _ = run_to_review(desk, oid)
+    bed2 = [lp for lp in desk.loops_for_take(review2["ref_id"]) if lp["role"] == "bed"][0]
+    assert any("1 Gemini loop at most" in f for f in desk.role_flags(bed2))
+
+
+def test_a_changed_loop_file_is_not_accepted(desk, order_id):
+    review, _ = run_to_review(desk, order_id)
+    loops = desk.loops_for_take(review["ref_id"])
+    with open(desk.abs(loops[0]["path"]), "ab") as f:
+        f.write(b"\0")
+    with pytest.raises(DeskError, match="changed on disk"):
+        desk.review_loops(PRODUCER, review["id"], {lp["id"]: True for lp in loops})
+
+
+def test_a_ticked_stem_needs_a_role_on_the_order(desk, order_id):
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+    desk.drain()
+    t = one_ticket(desk, "take_audition")
+    take = desk.db.one("SELECT id FROM takes WHERE batch_id=?", t["ref_id"])["id"]
+    desk.decide_takes(OPERATOR, t["id"], {take: True})
+    desk.drain()
+    pick = one_ticket(desk, "stem_pick")
+    sid = desk.db.one("SELECT id FROM splits WHERE take_id=? AND stem_name='guitar'", take)["id"]
+    with pytest.raises(DeskError, match="Choose a role"):
+        desk.pick_stems(OPERATOR, pick["id"], {sid: ""})
+    with pytest.raises(DeskError, match="no lead card"):
+        desk.pick_stems(OPERATOR, pick["id"], {sid: "lead"})
+    assert desk.db.one("SELECT COUNT(*) n FROM splits WHERE status!='new'")["n"] == 0

@@ -1,0 +1,37 @@
+"""Rules checked by reading the code, like the engine's real-time audit.
+
+- The app never deletes a file (plan v0.5 section 08): unused files are set aside.
+- The ledger is append-only.
+- Nothing but the Gemini lane talks to the network, and the app never sends to a client.
+"""
+
+import re
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parent.parent / "orderdesk"
+CODE = {p: p.read_text(encoding="utf-8") for p in SRC.rglob("*.py")}
+
+DELETE_CALLS = [r"os\.remove\(", r"os\.unlink\(", r"\.unlink\(", r"shutil\.rmtree\(",
+                r"os\.rmdir\(", r"\.rmdir\(", r"send2trash"]
+
+
+def test_no_module_deletes_files():
+    hits = [(p.name, pat) for p, text in CODE.items() for pat in DELETE_CALLS
+            if re.search(pat, text)]
+    assert not hits
+
+
+def test_the_ledger_is_append_only():
+    for p, text in CODE.items():
+        assert not re.search(r"UPDATE\s+ledger", text, re.I), p
+        assert not re.search(r"DELETE\s+FROM\s+ledger", text, re.I), p
+    assert "open(jsonl, \"a\"" in CODE[SRC / "ledger.py"]
+
+
+def test_no_network_code_outside_the_gemini_lane():
+    net = [r"\bimport requests\b", r"\burllib\.request\b", r"\bhttp\.client\b", r"\bsmtplib\b",
+           r"\bsocket\b", r"\bhttpx\b", r"from google import genai"]
+    allowed = {SRC / "lanes" / "lyria.py"}  # Arrives at stop 3.
+    hits = [(p.name, pat) for p, text in CODE.items() if p not in allowed for pat in net
+            if re.search(pat, text)]
+    assert not hits

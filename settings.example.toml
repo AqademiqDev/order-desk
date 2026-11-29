@@ -1,0 +1,32 @@
+# Copy to ../settings.toml (beside the repo, not in it) and edit.
+# Code, settings and data stay apart: moving machines is a copy and this file.
+
+# Where orders, takes, splits, loops, set-aside files and the ledger live.
+# A relative path is relative to this settings file.
+data_dir = "data"
+
+# Address the app listens on. Localhost only: the app runs on one laptop for now.
+host = "127.0.0.1"
+port = 8765
+
+# "fake" makes synthetic test takes with no network (stop 1). "lyria" arrives at stop 3.
+generator = "fake"
+# "fake" returns the fake generator's parts (stop 1). "demucs" arrives at stop 2.
+splitter = "fake"
+
+# Length of a fake take in seconds.
+fake_take_s = 75
+
+# Spend caps in USD. Checked before any request; simulated (fake) takes count too.
+cap_order_usd = 2.00
+cap_day_usd = 5.00
+max_takes_per_request = 4
+
+# People who can pick their name on the first screen.
+[[people]]
+name = "Ridhwan"
+role = "producer"
+
+[[people]]
+name = "Operator"
+role = "operator"

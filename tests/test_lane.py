@@ -292,3 +292,63 @@ def test_a_decision_that_fails_part_way_changes_nothing(desk, order_id, monkeypa
     assert {r["status"] for r in desk.db.all("SELECT status FROM splits")} == {"new"}
     assert one_ticket(desk, "stem_pick")["id"] == pick["id"]
     assert not desk.jobs()
+
+
+class NoSplitter:
+    """Fails if anything asks it to split: a whole take must skip Demucs."""
+
+    def split(self, *a, **k):
+        raise AssertionError("the splitter ran")
+
+
+def test_a_take_kept_whole_skips_the_split(settings, order_id):
+    desk = Desk(settings, splitter=NoSplitter())
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, desk.draft_prompt(order_id))
+    desk.drain()
+    t = one_ticket(desk, "take_audition")
+    takes = [dict(r) for r in desk.db.all("SELECT * FROM takes WHERE batch_id=? ORDER BY id",
+                                          t["ref_id"])]
+    desk.decide_takes(OPERATOR, t["id"], {takes[0]["id"]: "whole", takes[1]["id"]: "toss"})
+    assert [j["kind"] for j in desk.jobs()] == ["use_whole", "set_aside"]
+    desk.drain()
+    assert desk.db.one("SELECT status FROM takes WHERE id=?", takes[0]["id"])["status"] == \
+        "kept_whole"
+    pick = one_ticket(desk, "stem_pick")
+    splits = desk.db.all("SELECT * FROM splits WHERE take_id=?", takes[0]["id"])
+    assert [(r["stem_name"], r["hidden"]) for r in splits] == [("whole", 0)]
+    assert splits[0]["sha256"] == takes[0]["sha256"]
+    desk.pick_stems(OPERATOR, pick["id"], {splits[0]["id"]: "bed"})
+    desk.drain()
+    review = one_ticket(desk, "loop_review")
+    loops = desk.loops_for_take(takes[0]["id"])
+    assert [(lp["role"], lp["status"]) for lp in loops] == [("bed", "review")]
+    desk.review_loops(PRODUCER, review["id"], {loops[0]["id"]: True})
+    row = ledger.entries(desk.db)[0]
+    assert row["split"]["splitter"] == "none: whole take used"
+    assert row["split"]["sha256"] == row["take"]["sha256"]
+
+
+def test_setting_aside_an_unused_whole_stem_leaves_the_take(settings, order_id):
+    desk = Desk(settings, splitter=NoSplitter())
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+    desk.drain()
+    t = one_ticket(desk, "take_audition")
+    take = dict(desk.db.one("SELECT * FROM takes WHERE batch_id=?", t["ref_id"]))
+    desk.decide_takes(OPERATOR, t["id"], {take["id"]: "whole"})
+    desk.drain()
+    pick = one_ticket(desk, "stem_pick")
+    split = desk.db.one("SELECT * FROM splits WHERE take_id=?", take["id"])
+    desk.pick_stems(OPERATOR, pick["id"], {split["id"]: None})
+    desk.drain()
+    assert not desk.abs(split["path"]).exists()
+    assert cf.sha256_file(desk.abs(take["path"])) == take["sha256"]
+
+
+def test_an_unknown_take_choice_is_refused(desk, order_id):
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+    desk.drain()
+    t = one_ticket(desk, "take_audition")
+    take = desk.db.one("SELECT id FROM takes WHERE batch_id=?", t["ref_id"])["id"]
+    with pytest.raises(DeskError, match="split, used whole or tossed"):
+        desk.decide_takes(OPERATOR, t["id"], {take: "maybe"})
+    assert one_ticket(desk, "take_audition")["id"] == t["id"]

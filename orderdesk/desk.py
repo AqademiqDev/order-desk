@@ -7,6 +7,8 @@ keeps, ticks or accepts a sound; the desk only suggests and measures.
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import threading
 import time
 import traceback
@@ -244,26 +246,66 @@ class Desk:
         self.db.run("UPDATE batches SET status='done' WHERE id=?", batch_id)
         self.open_ticket(o["id"], "take_audition", batch_id)
 
-    def decide_takes(self, person: Person, ticket_id: int, keep: dict[int, bool]) -> None:
+    def decide_takes(self, person: Person, ticket_id: int,
+                     keep: dict[int, bool | str]) -> None:
+        """keep: take id -> "split" (keep and split), "whole" (keep, use the whole take with
+        no split, for a solo-instrument prompt) or "toss". True and False mean split and
+        toss."""
         t = self.ticket(ticket_id, "take_audition")
         takes = self.db.all("SELECT * FROM takes WHERE batch_id=?", t["ref_id"])
         if any(r["id"] not in keep for r in takes):
             raise DeskError("Keep or toss every take before submitting.")
+        choice = {i: ("split" if v is True else "toss" if v is False else v)
+                  for i, v in keep.items()}
+        if any(v not in ("split", "whole", "toss") for v in choice.values()):
+            raise DeskError("Each take is split, used whole or tossed.")
         aside: list[str] = []
         with self.db.conn() as c:
             self._close(c, person, ticket_id)
             for r in takes:
-                k = keep[r["id"]]
+                k = choice[r["id"]]
+                status = {"split": "kept", "whole": "kept_whole", "toss": "tossed"}[k]
                 c.execute("UPDATE takes SET status=?, decided_by=?, decided_at=? WHERE id=?",
-                          ("kept" if k else "tossed", person.name, now(), r["id"]))
-                if k:
+                          (status, person.name, now(), r["id"]))
+                if k == "split":
                     self._enqueue(c, "split", take_id=r["id"])
+                elif k == "whole":
+                    self._enqueue(c, "use_whole", take_id=r["id"])
                 else:
                     aside += [r["path"], Path(r["path"]).with_suffix(".parts").as_posix()]
             self._set_aside_later(c, aside)
             self._event(c, person, "takes decided", t["order_id"],
-                        kept=[i for i, k in keep.items() if k],
-                        tossed=[i for i, k in keep.items() if not k])
+                        split=[i for i, k in choice.items() if k == "split"],
+                        whole=[i for i, k in choice.items() if k == "whole"],
+                        tossed=[i for i, k in choice.items() if k == "toss"])
+
+    def _use_whole(self, take_id: int) -> None:
+        """The whole take becomes the only stem to pick from: Demucs is skipped.
+
+        The stem is a hard link to the take (a copy where links aren't possible), so setting
+        it aside later never moves the raw take itself.
+        """
+        tk = dict(self.db.one("SELECT * FROM takes WHERE id=?", take_id))
+        take_path = self.abs(tk["path"])
+        out_dir = self.s.order_dir(tk["order_id"]) / "splits" / take_path.stem
+        out_dir.mkdir(parents=True, exist_ok=True)
+        stem = out_dir / f"whole{take_path.suffix}"
+        if not stem.exists():
+            try:
+                os.link(take_path, stem)
+            except OSError:
+                shutil.copyfile(take_path, stem)
+        x, _ = cf.load(stem)
+        info = {"splitter": "none: whole take used"}
+        with self.db.conn() as c:
+            c.execute("UPDATE takes SET split_info_json=? WHERE id=?", (json.dumps(info),
+                                                                        take_id))
+            c.execute("INSERT INTO splits(take_id, stem_name, path, sha256, rms_dbfs, hidden,"
+                      " suggested_role, status) VALUES (?,?,?,?,?,0,NULL,'new')",
+                      (take_id, "whole", self.rel(stem), cf.sha256_file(stem),
+                       round(cf.rms_dbfs(x), 1)))
+            c.execute("INSERT INTO tickets(order_id, kind, ref_id, status, created_at)"
+                      " VALUES (?, 'stem_pick', ?, 'open', ?)", (tk["order_id"], take_id, now()))
 
     def _split(self, take_id: int) -> None:
         tk = dict(self.db.one("SELECT * FROM takes WHERE id=?", take_id))
@@ -528,7 +570,8 @@ class Desk:
 
     def _handler(self, kind: str) -> Callable[..., None]:
         return {"generate": self._generate, "split": self._split,
-                "conform_take": self._conform_take, "set_aside": self._set_aside}[kind]
+                "use_whole": self._use_whole, "conform_take": self._conform_take,
+                "set_aside": self._set_aside}[kind]
 
     def _claim(self, heavy: bool) -> dict | None:
         with self.db.conn() as c:

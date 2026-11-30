@@ -67,6 +67,7 @@ def test_a_full_order_in_the_browser(client):
     tid = int(re.search(r'href="/listen/(\d+)"><strong>Take audition', listen).group(1))
     page = client.get(f"/listen/{tid}").text
     take_ids = re.findall(r'name="take_(\d+)" value="keep"', page)
+    assert len(re.findall(r'value="whole"', page)) == 2  # "Keep whole": no split
     assert len(take_ids) == 2
     audio = client.get(f"/audio/take/{take_ids[0]}")
     assert audio.status_code == 200 and audio.content[:4] == b"RIFF"

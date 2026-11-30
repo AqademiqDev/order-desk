@@ -4,7 +4,7 @@
 {% block body %}
 <div class="dim"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
 <h1>Take audition</h1>
-<p class="dim">{{ takes|length }} take{{ 's' if takes|length != 1 }} · {{ batch.model }}{% if batch.simulated %} · test data{% endif %}. Keep the takes worth splitting; tossed takes are set aside, not deleted.</p>
+<p class="dim">{{ takes|length }} take{{ 's' if takes|length != 1 }} · {{ batch.model }}{% if batch.simulated %} · test data{% endif %}. Keep the takes worth using: split them into stems, or keep a solo-instrument take whole with no split. Tossed takes are set aside, not deleted.</p>
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
 <div class="card"><label>Prompt</label>{{ batch.prompt }}</div>
 <form method="post" action="/listen/{{ t.id }}">
@@ -15,7 +15,8 @@
     <td><audio controls preload="none" src="/audio/take/{{ tk.id }}"></audio></td>
     <td>{{ (tk.duration_s // 60)|int }}:{{ '%02d'|format((tk.duration_s % 60)|int) }}</td>
     <td class="choice">
-      <label><input type="radio" name="take_{{ tk.id }}" value="keep" required> Keep</label>
+      <label><input type="radio" name="take_{{ tk.id }}" value="keep" required> Keep and split</label>
+      <label title="For a solo-instrument take: no Demucs split, the whole take becomes the stem"><input type="radio" name="take_{{ tk.id }}" value="whole"> Keep whole</label>
       <label><input type="radio" name="take_{{ tk.id }}" value="toss"> Toss</label></td></tr>
   {% endfor %}
 </table>

@@ -241,7 +241,8 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         try:
             t = desk.ticket(tid)
             if t["kind"] == "take_audition":
-                keep = {int(k[5:]): v == "keep" for k, v in form.items() if k.startswith("take_")}
+                keep = {int(k[5:]): {"keep": "split", "whole": "whole"}.get(v, "toss")
+                        for k, v in form.items() if k.startswith("take_")}
                 desk.decide_takes(p, tid, keep)
             elif t["kind"] == "stem_pick":
                 ids = [int(k[6:]) for k in form.keys() if k.startswith("split_")]

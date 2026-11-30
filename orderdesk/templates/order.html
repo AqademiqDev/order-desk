@@ -45,6 +45,19 @@
 </table>
 {% else %}<p class="dim">No takes yet.</p>{% endif %}
 
+{% set failed_batches = batches|selectattr('status', 'equalto', 'failed')|list %}
+{% if failed_batches %}
+<h2>Failed requests</h2>
+<table>
+  <tr><th>Request</th><th>Model</th><th>Takes</th><th>Charged</th><th>What happened</th></tr>
+  {% for b in failed_batches %}
+  <tr><td>{{ b.created_at[:16].replace('T',' ') }} · {{ b.created_by }}</td><td>{{ b.model }}</td><td>{{ b.n_takes }}</td>
+    <td class="mono">USD {{ '%.2f'|format(b.cost_usd) }}</td><td class="mono" style="white-space:pre-wrap">{{ b.error or '' }}</td></tr>
+  {% endfor %}
+</table>
+<p class="dim" style="font-size:13px">A failed request records no takes. Audio that did come back is kept in the order's takes folder, and named in the log below.</p>
+{% endif %}
+
 <h2>Accepted loops</h2>
 {% if accepted %}
 <table>

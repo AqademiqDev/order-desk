@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS batches (
     n_takes INTEGER NOT NULL,
     cost_usd REAL NOT NULL,
     simulated INTEGER NOT NULL,         -- 1 when the fake generator made it: nothing charged
-    status TEXT NOT NULL                -- queued, done, failed
+    status TEXT NOT NULL,               -- queued, done, failed
+    error TEXT
 );
 CREATE TABLE IF NOT EXISTS takes (
     id INTEGER PRIMARY KEY,
@@ -60,6 +61,8 @@ CREATE TABLE IF NOT EXISTS takes (
     duration_s REAL NOT NULL,
     source_format TEXT NOT NULL,
     split_info_json TEXT,               -- splitter, model, settings and timings
+    raw_path TEXT,                      -- the bytes as they came, when the take was lossy
+    raw_sha256 TEXT,
     status TEXT NOT NULL,               -- new, kept, tossed
     decided_by TEXT,
     decided_at TEXT
@@ -136,7 +139,9 @@ CREATE TABLE IF NOT EXISTS ledger (
 """
 
 
-MIGRATIONS = [("takes", "split_info_json", "TEXT"), ("jobs", "not_before", "TEXT")]
+MIGRATIONS = [("takes", "split_info_json", "TEXT"), ("jobs", "not_before", "TEXT"),
+              ("takes", "raw_path", "TEXT"), ("takes", "raw_sha256", "TEXT"),
+              ("batches", "error", "TEXT")]
 
 
 def now() -> str:

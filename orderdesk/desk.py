@@ -7,6 +7,7 @@ keeps, ticks or accepts a sound; the desk only suggests and measures.
 from __future__ import annotations
 
 import json
+import re
 import os
 import shutil
 import threading
@@ -24,7 +25,8 @@ from .lanes.base import SUGGESTED_ROLE, Generator, Splitter
 from .lanes.demucs_splitter import DemucsSplitter
 from .lanes.fake import FakeGenerator, FakeSplitter
 from .lanes.local import LocalGenerator
-from .settings import Person, Settings
+from .lanes.lyria import LyriaGenerator
+from .settings import REPO_ROOT, Person, Settings
 
 HEAVY_KINDS = {"split", "conform_take"}  # One at a time on this laptop (plan section 10).
 # A file the browser is still streaming can't be moved on Windows: try again every 30 s, for
@@ -50,7 +52,9 @@ class Desk:
         self.heavy_max_seen = 0
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
-        # Resume: a job that was running when the app stopped runs again.
+        # Resume: a job that was running when the app stopped runs again, except a
+        # generation, which may already have been paid for: it is marked failed, not re-sent.
+        self._fail_interrupted_generations()
         self.db.run("UPDATE jobs SET status='queued', started_at=NULL WHERE status='running'")
 
     # ----- setup -----
@@ -58,12 +62,38 @@ class Desk:
     def _make_generator(self) -> Generator:
         if self.s.generator == "fake":
             return FakeGenerator(self.s.fake_take_s)
+        if self.s.generator == "lyria":
+            return self._make_lyria()
         if self.s.generator == "local":
             if not self.s.stand_in_dir:
                 raise SystemExit("generator = 'local' needs stand_in_dir in the settings.")
             return LocalGenerator(self.s.stand_in_dir)
-        raise SystemExit(f"Generator {self.s.generator!r} arrives at a later stop; use 'fake' "
-                         "or 'local'.")
+        raise SystemExit(f"Unknown generator {self.s.generator!r}; use 'fake', 'local' or "
+                         "'lyria'.")
+
+    def _make_lyria(self) -> Generator:
+        key_file = self.s.gemini_key_file
+        if not key_file:
+            raise SystemExit("generator = 'lyria' needs gemini_key_file in the settings.")
+        try:
+            key_file.resolve().relative_to(REPO_ROOT.resolve())
+        except ValueError:
+            pass
+        else:
+            raise SystemExit(f"The Gemini key file {key_file} is inside the repo. Keep it "
+                             "outside, so it can never be committed.")
+        return LyriaGenerator(key_file, timeout_s=self.s.gemini_timeout_s)
+
+    def _fail_interrupted_generations(self) -> None:
+        rows = self.db.all("SELECT * FROM jobs WHERE kind='generate' AND status='running'")
+        for j in rows:
+            bid = json.loads(j["payload_json"])["batch_id"]
+            msg = ("Interrupted when the app stopped. Not sent again: the calls may already "
+                   "have been charged. Check the takes folder, then ask for new takes.")
+            with self.db.conn() as c:
+                c.execute("UPDATE jobs SET status='failed', error=?, finished_at=? WHERE id=?",
+                          (msg, now(), j["id"]))
+                c.execute("UPDATE batches SET status='failed', error=? WHERE id=?", (msg, bid))
 
     def _make_splitter(self) -> Splitter:
         if self.s.splitter == "fake":
@@ -85,7 +115,8 @@ class Desk:
     @property
     def generator_label(self) -> str:
         return {"FakeGenerator": "the fake generator (synthetic takes)",
-                "LocalGenerator": "the stand-in generator (local audio we already own)"}.get(
+                "LocalGenerator": "the stand-in generator (local audio we already own)",
+                "LyriaGenerator": "Lyria, through the paid Gemini API"}.get(
             type(self.generator).__name__, type(self.generator).__name__)
 
     def person(self, name: str | None) -> Person | None:
@@ -160,14 +191,13 @@ class Desk:
 
     def spent_order(self, oid: int) -> float:
         row = self.db.one(
-            "SELECT COALESCE(SUM(cost_usd),0) s FROM batches WHERE order_id=? AND status!='failed'",
-            oid)
+            "SELECT COALESCE(SUM(cost_usd),0) s FROM batches WHERE order_id=?", oid)
         return round(row["s"], 2)
 
     def spent_today(self) -> float:
         row = self.db.one(
-            "SELECT COALESCE(SUM(cost_usd),0) s FROM batches WHERE created_at LIKE ? "
-            "AND status!='failed'", today_prefix() + "%")
+            "SELECT COALESCE(SUM(cost_usd),0) s FROM batches WHERE created_at LIKE ?",
+            today_prefix() + "%")
         return round(row["s"], 2)
 
     # ----- the Gemini lane -----
@@ -227,24 +257,49 @@ class Desk:
         b = dict(self.db.one("SELECT * FROM batches WHERE id=?", batch_id))
         o = self.order(b["order_id"])
         out_dir = self.s.order_dir(o["id"]) / "takes"
-        first = self.db.one("SELECT COUNT(*) n FROM takes WHERE order_id=?", o["id"])["n"] + 1
+        # Number takes by the files already there, so a failed batch's kept files are never
+        # overwritten by the next one.
+        first = self._next_take_index(o["id"], out_dir)
         try:
             takes = self.generator.generate(prompt=b["prompt"], model=b["model"],
                                             n=b["n_takes"], out_dir=out_dir, first_index=first,
                                             order=o)
-        except Exception:
-            self.db.run("UPDATE batches SET status='failed' WHERE id=?", batch_id)
+        except Exception as e:
+            # No takes are recorded. Calls that returned audio were likely charged, so the
+            # batch keeps that cost; files they returned are kept on disk and named here.
+            completed = int(getattr(e, "completed", 0))
+            saved = [self.rel(p) for p in getattr(e, "saved", []) if Path(p).exists()]
+            charged = 0.0 if b["simulated"] else prompts.cost(b["model"], completed)
+            msg = f"{type(e).__name__}: {e}"
+            with self.db.conn() as c:
+                c.execute("UPDATE batches SET status='failed', cost_usd=?, error=? WHERE id=?",
+                          (charged, msg, batch_id))
+                c.execute("INSERT INTO events(at, person, order_id, what, detail_json) VALUES"
+                          " (?,?,?,?,?)", (now(), "desk", o["id"], "takes failed",
+                                           json.dumps({"batch": batch_id, "error": msg,
+                                                       "completed": completed,
+                                                       "kept_files": saved})))
             raise
-        for t in takes:
-            info = cf.sf.info(str(t.path))
-            self.db.run(
-                "INSERT INTO takes(batch_id, order_id, path, sha256, sample_rate, channels,"
-                " duration_s, source_format, status) VALUES (?,?,?,?,?,?,?,?, 'new')",
-                batch_id, o["id"], self.rel(t.path), cf.sha256_file(t.path), info.samplerate,
-                info.channels, round(info.duration, 2), t.source_format,
-            )
-        self.db.run("UPDATE batches SET status='done' WHERE id=?", batch_id)
-        self.open_ticket(o["id"], "take_audition", batch_id)
+        with self.db.conn() as c:
+            for t in takes:
+                info = cf.sf.info(str(t.path))
+                raw = Path(t.raw_path) if t.raw_path else None
+                c.execute(
+                    "INSERT INTO takes(batch_id, order_id, path, sha256, sample_rate, channels,"
+                    " duration_s, source_format, raw_path, raw_sha256, status)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?, 'new')",
+                    (batch_id, o["id"], self.rel(t.path), cf.sha256_file(t.path),
+                     info.samplerate, info.channels, round(info.duration, 2), t.source_format,
+                     self.rel(raw) if raw else None, cf.sha256_file(raw) if raw else None))
+            c.execute("UPDATE batches SET status='done' WHERE id=?", (batch_id,))
+            c.execute("INSERT INTO tickets(order_id, kind, ref_id, status, created_at)"
+                      " VALUES (?, 'take_audition', ?, 'open', ?)", (o["id"], batch_id, now()))
+
+    def _next_take_index(self, oid: int, out_dir: Path) -> int:
+        n = self.db.one("SELECT COUNT(*) n FROM takes WHERE order_id=?", oid)["n"]
+        found = [int(m.group(1)) for p in (out_dir.glob("take-*") if out_dir.exists() else [])
+                 if (m := re.match(r"take-(\d+)", p.name))]
+        return max([n] + found) + 1
 
     def decide_takes(self, person: Person, ticket_id: int,
                      keep: dict[int, bool | str]) -> None:
@@ -273,6 +328,8 @@ class Desk:
                     self._enqueue(c, "use_whole", take_id=r["id"])
                 else:
                     aside += [r["path"], Path(r["path"]).with_suffix(".parts").as_posix()]
+                    if r["raw_path"]:
+                        aside.append(r["raw_path"])
             self._set_aside_later(c, aside)
             self._event(c, person, "takes decided", t["order_id"],
                         split=[i for i, k in choice.items() if k == "split"],
@@ -441,7 +498,9 @@ class Desk:
             "prompt": batch["prompt"],
             "take": {"file": take["path"], "sha256": take["sha256"],
                      "source_format": take["source_format"],
-                     "sample_rate": take["sample_rate"]},
+                     "sample_rate": take["sample_rate"],
+                     **({"raw_file": take["raw_path"], "raw_sha256": take["raw_sha256"]}
+                        if take.get("raw_path") else {})},
             "split": {"stem": split["stem_name"], "file": split["path"],
                       "sha256": split["sha256"],
                       **json.loads(take.get("split_info_json") or "{}")},

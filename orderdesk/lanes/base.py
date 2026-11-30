@@ -22,8 +22,9 @@ SUGGESTED_ROLE = {
 
 @dataclass
 class Take:
-    path: Path
+    path: Path  # What the lane works from (decoded to WAV when the take came lossy).
     source_format: str  # for example "wav" or "mp3 (lossy)"
+    raw_path: Path | None = None  # The bytes as they came, when different from `path`.
 
 
 class Generator(Protocol):

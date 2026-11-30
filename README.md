@@ -4,12 +4,13 @@ One desk for every stem we make (R13 Labs). A small web app that runs on a lapto
 in the browser. The plan is in `../R13 Order Desk Briefing v0.5.pdf`; step 1's build plan is
 `../step-1-plan.md`.
 
-**Status, 30 Nov 2026:** step 1, stops 1 and 2 are built.
+**Status, 30 Nov 2026:** step 1, stops 1 to 3 are built. Stop 3's real run waits for the
+producer's go-ahead.
 - Stop 1 runs the Gemini lane on test data, with a fake generator and a fake splitter.
 - Stop 2 adds the real splitter (Demucs `htdemucs_6s`, run locally) and a stand-in generator
-  that plays back audio we already own in place of Gemini. Nothing goes to the network
-  except the one-time download of the Demucs model weights.
-- Stop 3 adds the paid Lyria API.
+  that plays back audio we already own in place of Gemini.
+- Stop 3 adds the real generator: Lyria through the paid Gemini API (`orderdesk/lanes/lyria.py`).
+  It is tested only with a fake SDK client; the test suite can't reach Google.
 
 ## Run it
 
@@ -51,6 +52,23 @@ Demucs checks each file's hash.
 In `settings.toml`, set `splitter = "demucs"` and `demucs_python`. For stand-in takes, also
 set `generator = "local"` and `stand_in_dir`.
 
+## The Gemini key (stop 3)
+
+Create a plain text file outside the repo that holds the API key alone on its first line,
+with no quotes and no `name=`. For example `C:\Users\<you>\.orderdesk\gemini-api-key.txt`.
+Point `gemini_key_file` in `settings.toml` at it and set `generator = "lyria"`.
+
+The app refuses to start in lyria mode if the file is missing, empty or inside the repo.
+The key is never written to the database, the ledger, a log or a page, and it is scrubbed
+from error messages.
+
+Each take is one API call. Lyria 3.5 (a full take, USD 0.08) is asked for WAV. The 30 s clip
+model (USD 0.04) stays on its default, MP3. A lossy take keeps its raw file and is decoded to
+WAV for the lane; its source format says lossy. A failed request records no takes. Audio that
+did come back is kept on disk and named in the order's log, and its cost still counts against
+the caps. A request interrupted by the app stopping is marked failed and never sent again,
+because it may already have been charged.
+
 ## Test it
 
 ```powershell
@@ -65,7 +83,7 @@ set `generator = "local"` and `stand_in_dir`.
 | `orderdesk/prompts.py` | Drafts the Gemini prompt from the order, refuses a prompt that names the client or venue, and holds the prices. |
 | `orderdesk/conform.py` | Turns a stem into a loop: resampled to 48 kHz, cut at the best-matching stretch, given an equal-power join at exactly the role's length, levelled to the role target with peaks at or below −1 dBTP, saved as 24-bit WAV, and measured. |
 | `orderdesk/desk.py` | Runs orders, the lane's steps, tickets, the ledger and the job queue (one heavy job at a time). |
-| `orderdesk/lanes/` | The generator and splitter interfaces: the fake ones (stop 1), the stand-in generator (`local.py`) and the Demucs splitter (`demucs_splitter.py`, which calls `demucs_runner.py` in the Demucs environment). |
+| `orderdesk/lanes/` | The generator and splitter interfaces: the fake ones (stop 1), the stand-in generator (`local.py`), the Demucs splitter (`demucs_splitter.py`, which calls `demucs_runner.py` in the Demucs environment), and the Lyria generator (`lyria.py`, the only module that talks to the network). |
 | `orderdesk/main.py`, `templates/` | The four screens: Orders, Gemini, Listen and Library. |
 | `tests/` | The pytest suite, including `test_rules.py`, which checks the code never deletes files, keeps the ledger append-only, and makes no network calls outside the Gemini lane. |
 

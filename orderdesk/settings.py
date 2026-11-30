@@ -39,6 +39,9 @@ class Settings:
     demucs_model: str = "htdemucs_6s"
     demucs_shifts: int = 1
     demucs_timeout_s: float = 1800.0
+    # Stop 3: the paid Lyria generator. The key lives in a file outside the repo.
+    gemini_key_file: Path | None = None
+    gemini_timeout_s: float = 600.0
 
     @property
     def db_path(self) -> Path:
@@ -105,6 +108,8 @@ def from_dict(raw: dict, data_dir: Path, base: Path | None = None) -> Settings:
         demucs_model=raw.get("demucs_model", "htdemucs_6s"),
         demucs_shifts=int(raw.get("demucs_shifts", 1)),
         demucs_timeout_s=float(raw.get("demucs_timeout_s", 1800)),
+        gemini_key_file=path_or_none("gemini_key_file"),
+        gemini_timeout_s=float(raw.get("gemini_timeout_s", 600)),
     )
     for role in [p.role for p in people]:
         if role not in ("producer", "operator"):

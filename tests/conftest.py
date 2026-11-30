@@ -64,3 +64,14 @@ def order_id(desk):
     oid, result = desk.create_order(PRODUCER, lobby_order())
     assert oid is not None, result.errors
     return oid
+
+
+@pytest.fixture(autouse=True)
+def no_real_gemini_calls(monkeypatch):
+    """No test may reach Google: the real client factory fails the test if called."""
+    from orderdesk.lanes import lyria
+
+    def refuse(api_key):
+        raise AssertionError("A test tried to build a real Gemini client.")
+
+    monkeypatch.setattr(lyria, "_sdk_client", refuse)

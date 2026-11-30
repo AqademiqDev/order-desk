@@ -5,7 +5,10 @@
 <div class="dim"><a href="/orders/{{ o.id }}">{{ o.zone }}</a> · Gemini lane</div>
 <h1>Gemini takes</h1>
 {% if errors %}<div class="notice bad"><strong>Not sent.</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
-<form method="post" action="/orders/{{ o.id }}/gemini" class="card">
+{% if not simulated %}
+<div class="notice warn"><strong>Real Gemini.</strong> Takes are made by {{ generator_label }} and charged to the R13 account. You'll be asked to confirm the cost before anything is sent.</div>
+{% endif %}
+<form method="post" action="/orders/{{ o.id }}/gemini" class="card" id="send-form" data-real="{{ 0 if simulated else 1 }}">
   <label>Prompt (drafted from the order; edit freely)</label>
   <textarea name="prompt" rows="6">{{ prompt }}</textarea>
   <p class="dim" style="font-size:13px">Instrumental only. No client or venue name may appear: the desk checks before sending.</p>
@@ -30,5 +33,9 @@
   const m = document.getElementById("model"), n = document.getElementById("n"), c = document.getElementById("cost");
   function upd() { const p = parseFloat(m.selectedOptions[0].dataset.price); c.textContent = "USD " + (p * (parseInt(n.value) || 0)).toFixed(2); }
   m.addEventListener("change", upd); n.addEventListener("input", upd); upd();
+  document.getElementById("send-form").addEventListener("submit", (ev) => {
+    if (ev.target.dataset.real !== "1") return;
+    if (!confirm("Send " + n.value + " take(s) to Gemini for " + c.textContent + "? This is charged.")) ev.preventDefault();
+  });
 </script>
 {% endblock %}

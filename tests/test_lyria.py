@@ -1,0 +1,318 @@
+"""Stop 3: the Lyria generator, driven by a fake SDK client. No test makes a real call:
+conftest.py replaces the real client factory with one that fails the test."""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from orderdesk import conform as cf
+from orderdesk import ledger
+from orderdesk.desk import Desk, DeskError
+from orderdesk.lanes import lyria
+from orderdesk.lanes.fake import FAKE_RATE, synth_parts
+from orderdesk.lanes.lyria import LyriaGenerator
+from orderdesk.settings import REPO_ROOT, from_dict
+
+from .conftest import OPERATOR, PRODUCER, lobby_order
+
+KEY = "AIza-test-key-not-real-0123456789"
+
+
+def audio_bytes(fmt: str, seconds: float = 30.0, seed: int = 1) -> bytes:
+    parts = synth_parts(seconds=seconds, key="D major", tempo=80, seed=seed)
+    mix = sum(parts.values())
+    buf = io.BytesIO()
+    if fmt == "WAV":
+        sf.write(buf, mix, FAKE_RATE, format="WAV", subtype="PCM_16")
+    else:
+        sf.write(buf, mix, FAKE_RATE, format="MP3")
+    return buf.getvalue()
+
+
+WAV = audio_bytes("WAV")
+MP3 = audio_bytes("MP3")
+
+
+def reply(data: bytes, mime: str, status: str = "completed"):
+    return SimpleNamespace(status=status, output_audio=SimpleNamespace(
+        data=base64.b64encode(data).decode(), mime_type=mime))
+
+
+class FakeClient:
+    """Stands in for google.genai.Client: interactions.create returns scripted replies."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.calls: list[dict] = []
+        self.interactions = self
+
+    def create(self, **kw):
+        self.calls.append(kw)
+        item = self.script.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+
+@pytest.fixture
+def key_file(tmp_path):
+    p = tmp_path / "secrets" / "gemini-api-key.txt"
+    p.parent.mkdir()
+    p.write_text(KEY + "\n", encoding="utf-8")
+    return p
+
+
+def lyria_desk(settings, key_file, script):
+    client = FakeClient(script)
+    seen = {}
+
+    def factory(api_key):
+        seen["key"] = api_key
+        return client
+
+    gen = LyriaGenerator(key_file, client_factory=factory)
+    return Desk(settings, generator=gen), client, seen
+
+
+def one_ticket(desk, kind):
+    ts = [t for t in desk.open_tickets() if t["kind"] == kind]
+    assert len(ts) == 1, desk.jobs(active_only=False)
+    return ts[0]
+
+
+def everything_written(desk) -> str:
+    """Every place a key could leak to: the database, the ledger mirror and job errors."""
+    out = []
+    with desk.db.conn() as c:
+        for table in ("batches", "takes", "events", "jobs", "ledger", "orders"):
+            out += [json.dumps([str(v) for v in r]) for r in c.execute(f"SELECT * FROM {table}")]
+    if desk.s.ledger_jsonl.exists():
+        out.append(desk.s.ledger_jsonl.read_text(encoding="utf-8"))
+    return "\n".join(out)
+
+
+def test_full_takes_ask_for_wav_and_keep_the_bytes_as_they_came(settings, key_file, order_id):
+    desk, client, seen = lyria_desk(settings, key_file, [reply(WAV, "audio/wav")] * 2)
+    prompt = desk.draft_prompt(order_id)
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, prompt)
+    desk.drain()
+    assert seen["key"] == KEY
+    assert len(client.calls) == 2  # One call per take.
+    for call in client.calls:
+        assert call["model"] == "lyria-3.5" and call["input"] == prompt
+        assert call["response_format"] == {"type": "audio", "mime_type": "audio/wav"}
+    takes = [dict(r) for r in desk.db.all("SELECT * FROM takes ORDER BY id")]
+    assert [t["source_format"] for t in takes] == ["wav", "wav"]
+    for t in takes:
+        assert desk.abs(t["path"]).read_bytes() == WAV
+        assert t["raw_path"] is None and t["sample_rate"] == FAKE_RATE
+    batch = dict(desk.db.one("SELECT * FROM batches"))
+    assert (batch["status"], batch["simulated"], batch["cost_usd"]) == ("done", 0, 0.16)
+    assert one_ticket(desk, "take_audition")["ref_id"] == batch["id"]
+    assert KEY not in everything_written(desk)
+
+
+def test_an_mp3_take_is_kept_raw_and_decoded_for_the_lane(settings, key_file, order_id):
+    class NoSplitter:
+        def split(self, *a, **k):
+            raise AssertionError("no split for a whole take")
+
+    client = FakeClient([reply(MP3, "audio/mp3")])
+    gen = LyriaGenerator(key_file, client_factory=lambda k: client)
+    desk = Desk(settings, generator=gen, splitter=NoSplitter())
+    desk.request_takes(OPERATOR, order_id, "lyria-3-clip-preview", 1,
+                       desk.draft_prompt(order_id))
+    desk.drain()
+    # The clip model is left on its default format.
+    assert client.calls[0]["response_format"] == {"type": "audio"}
+    take = dict(desk.db.one("SELECT * FROM takes"))
+    assert take["source_format"] == "mp3 (lossy)"
+    assert desk.abs(take["raw_path"]).read_bytes() == MP3
+    assert take["raw_sha256"] == cf.sha256_file(desk.abs(take["raw_path"]))
+    info = sf.info(str(desk.abs(take["path"])))
+    assert (info.format, info.subtype, info.samplerate, info.channels) == ("WAV", "FLOAT",
+                                                                           FAKE_RATE, 2)
+    assert desk.db.one("SELECT cost_usd FROM batches")["cost_usd"] == 0.04
+    # Through the lane, whole, to the ledger: the row names the raw MP3 and its fingerprint.
+    t = one_ticket(desk, "take_audition")
+    desk.decide_takes(OPERATOR, t["id"], {take["id"]: "whole"})
+    desk.drain()
+    pick = one_ticket(desk, "stem_pick")
+    split = desk.db.one("SELECT id FROM splits")["id"]
+    desk.pick_stems(OPERATOR, pick["id"], {split: "bed"})
+    desk.drain()
+    review = one_ticket(desk, "loop_review")
+    loop = desk.loops_for_take(take["id"])[0]
+    desk.review_loops(PRODUCER, review["id"], {loop["id"]: True})
+    row = ledger.entries(desk.db)[0]
+    assert row["take"]["source_format"] == "mp3 (lossy)"
+    assert row["take"]["raw_file"] == take["raw_path"]
+    assert row["take"]["raw_sha256"] == take["raw_sha256"]
+    assert row["simulated"] is False
+
+
+def test_tossing_a_lossy_take_sets_aside_its_raw_file_too(settings, key_file, order_id):
+    desk, _, _ = lyria_desk(settings, key_file, [reply(MP3, "audio/mpeg")])
+    desk.request_takes(OPERATOR, order_id, "lyria-3-clip-preview", 1, "Calm pads. No vocals.")
+    desk.drain()
+    take = dict(desk.db.one("SELECT * FROM takes"))
+    desk.decide_takes(OPERATOR, one_ticket(desk, "take_audition")["id"], {take["id"]: "toss"})
+    desk.drain()
+    for rel in (take["path"], take["raw_path"]):
+        assert not desk.abs(rel).exists()
+        assert (settings.set_aside_dir / rel).exists()
+
+
+class FakeApiError(Exception):
+    pass
+
+
+def test_an_api_error_fails_the_batch_and_records_no_takes(settings, key_file, order_id):
+    err = FakeApiError(f"400 INVALID_ARGUMENT: prompt blocked (request key={KEY})")
+    desk, client, _ = lyria_desk(settings, key_file, [err])
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, "Calm pads. No vocals.")
+    desk.drain()
+    assert len(client.calls) == 1  # The batch stops at the first failure.
+    batch = dict(desk.db.one("SELECT * FROM batches"))
+    assert batch["status"] == "failed" and batch["cost_usd"] == 0.0
+    assert "INVALID_ARGUMENT" in batch["error"]
+    assert desk.db.one("SELECT COUNT(*) n FROM takes")["n"] == 0
+    assert not desk.open_tickets()
+    job = desk.db.one("SELECT * FROM jobs WHERE kind='generate'")
+    assert job["status"] == "failed"
+    # The key in the error message never reaches the database, the ledger or a job error.
+    written = everything_written(desk)
+    assert KEY not in written and "[api key]" in written
+
+
+def test_a_failure_part_way_keeps_the_paid_take_on_disk(settings, key_file, order_id):
+    desk, client, _ = lyria_desk(settings, key_file, [
+        reply(WAV, "audio/wav"), TimeoutError("read timed out")])
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, "Calm pads. No vocals.")
+    desk.drain()
+    batch = dict(desk.db.one("SELECT * FROM batches"))
+    assert batch["status"] == "failed"
+    assert batch["cost_usd"] == 0.08  # The first call returned audio, so count it as spent.
+    assert "Take 2 of 2 failed" in batch["error"] and "TimeoutError" in batch["error"]
+    assert desk.db.one("SELECT COUNT(*) n FROM takes")["n"] == 0
+    event = json.loads(desk.db.one("SELECT detail_json FROM events WHERE what='takes failed'")
+                       ["detail_json"])
+    assert event["completed"] == 1
+    kept = desk.abs(event["kept_files"][0])
+    assert kept.read_bytes() == WAV
+    # The next request numbers its takes after the kept file, so nothing is overwritten.
+    client.script = [reply(WAV, "audio/wav")]
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, "Calm pads. No vocals.")
+    desk.drain()
+    take = desk.db.one("SELECT * FROM takes")
+    assert Path(take["path"]).name == "take-002.wav" and kept.read_bytes() == WAV
+
+
+@pytest.mark.parametrize("bad", [
+    reply(WAV, "audio/wav", status="failed"),
+    reply(WAV, "audio/wav", status="budget_exceeded"),
+    SimpleNamespace(status="completed", output_audio=None),
+    reply(b"not audio at all", "audio/wav"),
+])
+def test_an_unusable_reply_fails_the_batch(settings, key_file, order_id, bad):
+    desk, _, _ = lyria_desk(settings, key_file, [bad])
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, "Calm pads. No vocals.")
+    desk.drain()
+    assert desk.db.one("SELECT status FROM batches")["status"] == "failed"
+    assert desk.db.one("SELECT COUNT(*) n FROM takes")["n"] == 0
+
+
+def lyria_settings(tmp_path, key_file, **extra):
+    return from_dict({"generator": "lyria", "splitter": "fake", "gemini_key_file": str(key_file),
+                      **extra}, tmp_path / "data")
+
+
+def test_the_app_refuses_to_start_without_a_key_file(tmp_path, key_file):
+    with pytest.raises(SystemExit, match="No Gemini key file"):
+        Desk(lyria_settings(tmp_path, tmp_path / "nowhere.txt"))
+    with pytest.raises(SystemExit, match="needs gemini_key_file"):
+        Desk(from_dict({"generator": "lyria"}, tmp_path / "data2"))
+    empty = tmp_path / "empty.txt"
+    empty.write_text("\n  \n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="is empty"):
+        Desk(lyria_settings(tmp_path, empty))
+    inside = REPO_ROOT / "key-should-not-be-here.txt"
+    with pytest.raises(SystemExit, match="inside the repo"):
+        Desk(lyria_settings(tmp_path, inside))
+    assert not inside.exists()
+    # The web app is built on the desk, so it refuses to start too.
+    from orderdesk.main import create_app
+    with pytest.raises(SystemExit, match="No Gemini key file"):
+        create_app(lyria_settings(tmp_path, tmp_path / "nowhere.txt"), start_workers=False)
+
+
+def test_the_key_file_takes_the_first_non_empty_line(tmp_path):
+    p = tmp_path / "k.txt"
+    p.write_text("﻿\n  " + KEY + "  \n", encoding="utf-8")
+    assert lyria.read_key(p) == KEY
+    assert KEY not in repr(LyriaGenerator(p, client_factory=lambda k: None))
+
+
+def test_every_rule_refuses_before_any_call(settings, key_file, order_id):
+    desk, client, _ = lyria_desk(settings, key_file, [])
+    prompt = desk.draft_prompt(order_id)
+    with pytest.raises(DeskError, match="1 to 4 takes"):
+        desk.request_takes(OPERATOR, order_id, "lyria-3.5", 5, prompt)
+    with pytest.raises(DeskError, match="No client or venue name"):
+        desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, "Music for Acme Hotels")
+    with pytest.raises(DeskError, match="over its cap"):  # Order cap 0.40 in the tests.
+        desk.request_takes(OPERATOR, order_id, "lyria-3.5", 4, prompt)
+        desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, prompt)
+    closed, _ = desk.create_order(PRODUCER, lobby_order(zone="Closed", generative_on=False))
+    with pytest.raises(DeskError, match="lane is closed"):
+        desk.request_takes(OPERATOR, closed, "lyria-3.5", 1, prompt)
+    assert client.calls == []  # Nothing was generated: the queued batch was never run.
+
+
+def test_a_failed_batch_still_counts_what_it_was_charged(settings, key_file, order_id):
+    desk, _, _ = lyria_desk(settings, key_file, [
+        reply(WAV, "audio/wav"), reply(WAV, "audio/wav"), reply(WAV, "audio/wav"),
+        FakeApiError("503 UNAVAILABLE")])
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 4, "Calm pads. No vocals.")
+    desk.drain()
+    assert desk.spent_order(order_id) == 0.24  # Three calls returned audio.
+    # 0.24 + 0.08 + 0.08 = 0.40 is the cap; one more full take is over it.
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, "Calm pads. No vocals.")
+    with pytest.raises(DeskError, match="over its cap"):
+        desk.request_takes(OPERATOR, order_id, "lyria-3-clip-preview", 1, "Calm. No vocals.")
+
+
+def test_an_interrupted_generation_is_not_sent_again(settings, key_file, order_id):
+    desk, client, _ = lyria_desk(settings, key_file, [])
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, "Calm pads. No vocals.")
+    job = desk._claim(False)  # The app stops while the calls are in flight.
+    assert job["kind"] == "generate"
+    del desk
+    again, client2, _ = lyria_desk(settings, key_file, [])
+    again.drain()
+    assert client2.calls == []
+    batch = dict(again.db.one("SELECT * FROM batches"))
+    assert batch["status"] == "failed" and "Not sent again" in batch["error"]
+    assert batch["cost_usd"] == 0.16  # Unknown, so the cap counts the full cost.
+
+
+def test_the_gemini_page_warns_and_asks_before_a_real_send(settings, key_file, order_id):
+    from fastapi.testclient import TestClient
+
+    from orderdesk.main import create_app
+
+    desk, _, _ = lyria_desk(settings, key_file, [])
+    with TestClient(create_app(settings, desk, start_workers=False)) as c:
+        c.post("/person", data={"name": "Operator", "next": "/orders"})
+        page = c.get(f"/orders/{order_id}/gemini").text
+        assert "Real Gemini." in page and 'data-real="1"' in page and "This is charged." in page
+        assert "Test data" not in page
+        assert KEY not in page

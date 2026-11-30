@@ -10,7 +10,7 @@ host = "127.0.0.1"
 port = 8765
 
 # "fake" makes synthetic test takes with no network (stop 1); "local" plays back our own
-# audio (stop 2). "lyria" arrives at stop 3.
+# audio (stop 2); "lyria" makes real, paid takes (stop 3, see below).
 generator = "fake"
 # "fake" returns the fake generator's parts (stop 1); "demucs" is the real splitter (stop 2).
 splitter = "fake"
@@ -35,6 +35,14 @@ max_takes_per_request = 4
 demucs_model = "htdemucs_6s"
 demucs_shifts = 1
 demucs_timeout_s = 1800
+
+# --- Stop 3 ---
+# "lyria" makes real, paid takes through the Gemini API. It needs gemini_key_file: a text
+# file OUTSIDE the repo holding the API key alone on its first line (no quotes, no name=).
+# The app refuses to start with generator = "lyria" if the file is missing, empty or inside
+# the repo. The key is never written to the database, the ledger, a log or a page.
+# gemini_key_file = "C:/Users/<you>/.orderdesk/gemini-api-key.txt"
+gemini_timeout_s = 600
 
 # People who can pick their name on the first screen.
 [[people]]

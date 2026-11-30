@@ -85,7 +85,7 @@ def synth_parts(*, seconds: float, key: str, tempo: float, seed: int,
         return np.fft.irfft(spec, n)
 
     air_lfo = 0.7 + 0.3 * np.sin(2 * np.pi * t / 13.0)
-    air = stereo(hiss(), hiss()) * air_lfo[:, None] * 0.04
+    air = stereo(hiss(), hiss()) * air_lfo[:, None] * 0.08
 
     # guitar -> lead: a slow pentatonic line with soft attacks.
     scale = [0, 3, 5, 7, 10] if minor else [0, 2, 4, 7, 9]

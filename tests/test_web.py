@@ -77,7 +77,7 @@ def test_a_full_order_in_the_browser(client):
     listen = client.get("/listen").text
     tid = int(re.search(r'href="/listen/(\d+)"><strong>Stem pick', listen).group(1))
     page = client.get(f"/listen/{tid}").text
-    assert "Near silent, so hidden: vocals" in page
+    assert "Quiet stems, under -35 dBFS: vocals" in page
     # The order has no lead card, so the guitar stem starts on "choose a role", not on bed.
     guitar = re.search(r'<strong>guitar</strong>.*?</select>', page, re.S).group(0)
     assert re.search(r'<option value="bed"\s*>', guitar) and "selected" not in guitar

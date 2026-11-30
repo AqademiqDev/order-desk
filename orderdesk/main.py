@@ -222,6 +222,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
                 "SELECT * FROM splits WHERE take_id=? ORDER BY id", t["ref_id"])]
             ctx["visible"] = [s for s in splits if not s["hidden"]]
             ctx["hidden"] = [s for s in splits if s["hidden"]]
+            ctx["quiet_dbfs"] = f"{cf.NEAR_SILENT_DBFS:g}"
         else:
             loops = desk.loops_for_take(t["ref_id"])
             for lp in loops:

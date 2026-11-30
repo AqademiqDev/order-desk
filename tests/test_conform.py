@@ -115,8 +115,24 @@ def test_the_steady_pulse_reports_its_tempo(parts):
 
 
 def test_a_near_silent_stem_measures_below_the_hide_level(parts):
+    assert cf.NEAR_SILENT_DBFS == -35.0
     assert cf.rms_dbfs(parts["vocals"]) < cf.NEAR_SILENT_DBFS
-    assert cf.rms_dbfs(parts["piano"]) > cf.NEAR_SILENT_DBFS
+    # Bleed around -40 dBFS, like the stop 2 Demucs stems, is tucked away too.
+    assert cf.rms_dbfs(parts["piano"] * 10 ** (-17 / 20)) < cf.NEAR_SILENT_DBFS
+    for stem in ("piano", "bass", "drums", "other", "guitar"):
+        assert cf.rms_dbfs(parts[stem]) > cf.NEAR_SILENT_DBFS, stem
+
+
+def test_a_big_boost_is_flagged_as_likely_noise(parts):
+    quiet = parts["piano"] * 10 ** (-20 / 20)
+    r = cf.conform(quiet, FAKE_RATE, role="bed", length_samples=13 * SR, target_lufs=-20)
+    assert r.processing.gain_db > cf.BOOST_FLAG_DB
+    assert any("boosted noise" in f for f in r.readings.flags)
+    # A stem that needs little gain is not flagged.
+    r = cf.conform(parts["piano"], FAKE_RATE, role="bed", length_samples=13 * SR,
+                   target_lufs=-20)
+    assert r.processing.gain_db < cf.BOOST_FLAG_DB
+    assert not any("boosted noise" in f for f in r.readings.flags)
 
 
 def test_a_stem_too_short_for_the_loop_is_refused(parts):

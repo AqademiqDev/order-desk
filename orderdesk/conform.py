@@ -28,14 +28,19 @@ JOIN_FADE_S = 0.5
 SEARCH_HOP_S = 0.25
 # Skip the first and last seconds of a take: Lyria takes tend to swell in and fade out.
 EDGE_SKIP_S = 2.0
-# Below this a split stem is treated as empty (for example the vocals of an instrumental).
-NEAR_SILENT_DBFS = -50.0
+# Below this a split stem is tucked away on the stem pick (it can still be opened and ticked).
+# Raised from -50 after the stop 2 review: on real mixes, Demucs stems around -40 dBFS were
+# bleed, not parts worth a loop.
+NEAR_SILENT_DBFS = -35.0
 # A stretch more than this far under the stem's typical level is a poor loop candidate.
 QUIET_PENALTY_DB = 6.0
 # Flags shown beside the player; the ear decides.
 MONO_LOSS_FLAG_DB = -4.0  # 0 dB for identical channels, -3 dB for unrelated ones.
 PLR_SPREAD_FLAG_DB = 3.0  # Peak-to-loudness ratio this far above the role's others.
 LOUDNESS_SHORT_FLAG_LU = 0.5  # Held under target by the peak ceiling by more than this.
+# A loop raised by more than this to reach its target is likely boosted noise or bleed: on
+# the stop 2 run, the loops conform raised by 8-14 dB came from near-empty stems.
+BOOST_FLAG_DB = 6.0
 
 
 class ConformError(Exception):
@@ -337,6 +342,11 @@ def conform(
         readings.flags.append(
             "Rhythmic: regular attacks, and Lyria's tempo is only prompted, so listen for "
             "drift at the join."
+        )
+    if gain_db > BOOST_FLAG_DB:
+        readings.flags.append(
+            f"Raised {gain_db:.1f} dB to reach its target: likely boosted noise or bleed "
+            "from the split, so listen closely."
         )
     if limited and target_lufs - out_lufs > LOUDNESS_SHORT_FLAG_LU:
         readings.flags.append(

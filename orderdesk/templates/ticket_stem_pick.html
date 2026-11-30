@@ -7,9 +7,7 @@
 <p class="dim">Tick the stems worth using and choose the role each will play. The role shown is only a starting suggestion; nothing is ticked for you. Ticked stems become loops at the role's length.</p>
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
 <form method="post" action="/listen/{{ t.id }}">
-<table>
-  <tr><th>Use</th><th>Stem</th><th>Listen</th><th>Level</th><th>Role</th></tr>
-  {% for s in visible %}
+{% macro stem_row(s) %}
   <tr><td><input type="hidden" name="split_{{ s.id }}" value="1"><input type="checkbox" name="use_{{ s.id }}" value="1"></td>
     <td><strong>{{ s.stem_name }}</strong></td>
     <td><audio controls preload="none" src="/audio/split/{{ s.id }}"></audio></td>
@@ -18,10 +16,17 @@
       <option value="">choose a role</option>
       {% for c in cards %}<option value="{{ c.role }}" {{ 'selected' if c.role == s.suggested_role }}>{{ c.role }}</option>{% endfor %}
     </select></td></tr>
-  {% endfor %}
-  {% for s in hidden %}<input type="hidden" name="split_{{ s.id }}" value="1">{% endfor %}
+{% endmacro %}
+<table>
+  <tr><th>Use</th><th>Stem</th><th>Listen</th><th>Level</th><th>Role</th></tr>
+  {% for s in visible %}{{ stem_row(s) }}{% endfor %}
 </table>
-{% if hidden %}<p class="dim" style="font-size:13px">Near silent, so hidden: {% for s in hidden %}{{ s.stem_name }} ({{ s.rms_dbfs }} dBFS){{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+{% if hidden %}
+<details class="card" style="padding:8px 14px">
+  <summary class="dim">Quiet stems, under {{ quiet_dbfs }} dBFS: {% for s in hidden %}{{ s.stem_name }} ({{ s.rms_dbfs }}){{ ', ' if not loop.last }}{% endfor %}. Usually bleed; open to listen or use one anyway.</summary>
+  <table>{% for s in hidden %}{{ stem_row(s) }}{% endfor %}</table>
+</details>
+{% endif %}
 <p><button type="submit">Submit picks</button></p>
 </form>
 {% endblock %}

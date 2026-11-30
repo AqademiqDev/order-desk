@@ -10,6 +10,7 @@ import json
 import threading
 import time
 import traceback
+from datetime import datetime, timedelta, timezone
 from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
@@ -18,10 +19,16 @@ from . import conform as cf
 from . import files, intake, ledger, prompts
 from .db import Db, now, today_prefix
 from .lanes.base import SUGGESTED_ROLE, Generator, Splitter
+from .lanes.demucs_splitter import DemucsSplitter
 from .lanes.fake import FakeGenerator, FakeSplitter
+from .lanes.local import LocalGenerator
 from .settings import Person, Settings
 
 HEAVY_KINDS = {"split", "conform_take"}  # One at a time on this laptop (plan section 10).
+# A file the browser is still streaming can't be moved on Windows: try again every 30 s, for
+# up to about 15 minutes.
+SET_ASIDE_ATTEMPTS = 30
+SET_ASIDE_RETRY_S = 30
 
 
 class DeskError(Exception):
@@ -49,12 +56,35 @@ class Desk:
     def _make_generator(self) -> Generator:
         if self.s.generator == "fake":
             return FakeGenerator(self.s.fake_take_s)
-        raise SystemExit(f"Generator {self.s.generator!r} arrives at a later stop; use 'fake'.")
+        if self.s.generator == "local":
+            if not self.s.stand_in_dir:
+                raise SystemExit("generator = 'local' needs stand_in_dir in the settings.")
+            return LocalGenerator(self.s.stand_in_dir)
+        raise SystemExit(f"Generator {self.s.generator!r} arrives at a later stop; use 'fake' "
+                         "or 'local'.")
 
     def _make_splitter(self) -> Splitter:
         if self.s.splitter == "fake":
+            if self.s.generator != "fake":
+                raise SystemExit("The fake splitter only splits fake takes; use 'demucs'.")
             return FakeSplitter()
-        raise SystemExit(f"Splitter {self.s.splitter!r} arrives at a later stop; use 'fake'.")
+        if self.s.splitter == "demucs":
+            if not self.s.demucs_python:
+                raise SystemExit("splitter = 'demucs' needs demucs_python in the settings.")
+            return DemucsSplitter(
+                python=self.s.demucs_python,
+                models_dir=self.s.demucs_models_dir or (self.s.data_dir.parent / "models"),
+                model=self.s.demucs_model,
+                shifts=self.s.demucs_shifts,
+                timeout_s=self.s.demucs_timeout_s,
+            )
+        raise SystemExit(f"Unknown splitter {self.s.splitter!r}; use 'fake' or 'demucs'.")
+
+    @property
+    def generator_label(self) -> str:
+        return {"FakeGenerator": "the fake generator (synthetic takes)",
+                "LocalGenerator": "the stand-in generator (local audio we already own)"}.get(
+            type(self.generator).__name__, type(self.generator).__name__)
 
     def person(self, name: str | None) -> Person | None:
         for p in self.s.people:
@@ -217,29 +247,32 @@ class Desk:
     def decide_takes(self, person: Person, ticket_id: int, keep: dict[int, bool]) -> None:
         t = self.ticket(ticket_id, "take_audition")
         takes = self.db.all("SELECT * FROM takes WHERE batch_id=?", t["ref_id"])
-        missing = [r["id"] for r in takes if r["id"] not in keep]
-        if missing:
+        if any(r["id"] not in keep for r in takes):
             raise DeskError("Keep or toss every take before submitting.")
-        for r in takes:
-            k = keep[r["id"]]
-            self.db.run("UPDATE takes SET status=?, decided_by=?, decided_at=? WHERE id=?",
-                        "kept" if k else "tossed", person.name, now(), r["id"])
-            if k:
-                self.enqueue("split", take_id=r["id"])
-            else:
-                p = self.abs(r["path"])
-                files.set_aside(p, self.s.data_dir, self.s.set_aside_dir)
-                files.set_aside(p.with_suffix(".parts"), self.s.data_dir, self.s.set_aside_dir)
-        self.db.event(person.name, "takes decided", t["order_id"],
-                      kept=[i for i, k in keep.items() if k],
-                      tossed=[i for i, k in keep.items() if not k])
-        self.close_ticket(person, ticket_id)
+        aside: list[str] = []
+        with self.db.conn() as c:
+            self._close(c, person, ticket_id)
+            for r in takes:
+                k = keep[r["id"]]
+                c.execute("UPDATE takes SET status=?, decided_by=?, decided_at=? WHERE id=?",
+                          ("kept" if k else "tossed", person.name, now(), r["id"]))
+                if k:
+                    self._enqueue(c, "split", take_id=r["id"])
+                else:
+                    aside += [r["path"], Path(r["path"]).with_suffix(".parts").as_posix()]
+            self._set_aside_later(c, aside)
+            self._event(c, person, "takes decided", t["order_id"],
+                        kept=[i for i, k in keep.items() if k],
+                        tossed=[i for i, k in keep.items() if not k])
 
     def _split(self, take_id: int) -> None:
         tk = dict(self.db.one("SELECT * FROM takes WHERE id=?", take_id))
         take_path = self.abs(tk["path"])
         out_dir = self.s.order_dir(tk["order_id"]) / "splits" / take_path.stem
         stems = self.splitter.split(take_path, out_dir)
+        info = {"splitter": type(self.splitter).__name__,
+                **getattr(self.splitter, "last_info", {})}
+        self.db.run("UPDATE takes SET split_info_json=? WHERE id=?", json.dumps(info), take_id)
         for name, path in stems.items():
             x, _ = cf.load(path)
             level = cf.rms_dbfs(x)
@@ -262,21 +295,24 @@ class Desk:
             if role is not None and role not in roles:
                 raise DeskError(f"This order has no {role} card.")
         ticked = 0
-        for r in splits:
-            role = picks.get(r["id"])
-            if role:
-                ticked += 1
-                self.db.run("UPDATE splits SET status='ticked', role=?, decided_by=?,"
-                            " decided_at=? WHERE id=?", role, person.name, now(), r["id"])
-            else:
-                self.db.run("UPDATE splits SET status='unticked', decided_by=?, decided_at=?"
-                            " WHERE id=?", person.name, now(), r["id"])
-                files.set_aside(self.abs(r["path"]), self.s.data_dir, self.s.set_aside_dir)
-        self.db.event(person.name, "stems picked", t["order_id"], take=t["ref_id"],
-                      picks={str(k): v for k, v in picks.items() if v})
-        self.close_ticket(person, ticket_id)
-        if ticked:
-            self.enqueue("conform_take", take_id=t["ref_id"])
+        aside: list[str] = []
+        with self.db.conn() as c:
+            self._close(c, person, ticket_id)
+            for r in splits:
+                role = picks.get(r["id"])
+                if role:
+                    ticked += 1
+                    c.execute("UPDATE splits SET status='ticked', role=?, decided_by=?,"
+                              " decided_at=? WHERE id=?", (role, person.name, now(), r["id"]))
+                else:
+                    c.execute("UPDATE splits SET status='unticked', decided_by=?, decided_at=?"
+                              " WHERE id=?", (person.name, now(), r["id"]))
+                    aside.append(r["path"])
+            if ticked:
+                self._enqueue(c, "conform_take", take_id=t["ref_id"])
+            self._set_aside_later(c, aside)
+            self._event(c, person, "stems picked", t["order_id"], take=t["ref_id"],
+                        picks={str(k): v for k, v in picks.items() if v})
 
     def _conform_take(self, take_id: int) -> None:
         tk = dict(self.db.one("SELECT * FROM takes WHERE id=?", take_id))
@@ -316,30 +352,38 @@ class Desk:
         pending = [lp for lp in loops if lp["status"] == "review"]
         if any(lp["id"] not in accept for lp in pending):
             raise DeskError("Accept or reject every loop before submitting.")
+        # Check every file first, so a refusal changes nothing.
         for lp in pending:
-            if accept[lp["id"]]:
-                self._accept(person, lp)
-            else:
-                self.db.run("UPDATE loops SET status='rejected', decided_by=?, decided_at=?"
-                            " WHERE id=?", person.name, now(), lp["id"])
-                files.set_aside(self.abs(lp["path"]), self.s.data_dir, self.s.set_aside_dir)
-        self.db.event(person.name, "loops reviewed", t["order_id"],
-                      accepted=[i for i, a in accept.items() if a],
-                      rejected=[i for i, a in accept.items() if not a])
-        self.close_ticket(person, ticket_id)
+            if accept[lp["id"]] and cf.sha256_file(self.abs(lp["path"])) != lp["sha256"]:
+                raise DeskError(f"Loop {lp['id']} changed on disk since it was made; nothing "
+                                "was accepted.")
+        texts: list[str] = []
+        aside: list[str] = []
+        with self.db.conn() as c:
+            self._close(c, person, ticket_id)
+            for lp in pending:
+                if accept[lp["id"]]:
+                    texts.append(self._accept(c, person, lp))
+                else:
+                    c.execute("UPDATE loops SET status='rejected', decided_by=?, decided_at=?"
+                              " WHERE id=?", (person.name, now(), lp["id"]))
+                    aside.append(lp["path"])
+            self._set_aside_later(c, aside)
+            self._event(c, person, "loops reviewed", t["order_id"],
+                        accepted=[i for i, a in accept.items() if a],
+                        rejected=[i for i, a in accept.items() if not a])
+        ledger.mirror(self.s.ledger_jsonl, texts)
 
-    def _accept(self, person: Person, lp: dict) -> None:
-        path = self.abs(lp["path"])
-        if cf.sha256_file(path) != lp["sha256"]:
-            raise DeskError(f"Loop {lp['id']} changed on disk since it was made; not accepted.")
-        split = dict(self.db.one("SELECT * FROM splits WHERE id=?", lp["split_id"]))
-        take = dict(self.db.one("SELECT * FROM takes WHERE id=?", split["take_id"]))
-        batch = dict(self.db.one("SELECT * FROM batches WHERE id=?", take["batch_id"]))
-        order = self.order(lp["order_id"])
+    def _accept(self, c, person: Person, lp: dict) -> str:
+        split = dict(c.execute("SELECT * FROM splits WHERE id=?", (lp["split_id"],)).fetchone())
+        take = dict(c.execute("SELECT * FROM takes WHERE id=?", (split["take_id"],)).fetchone())
+        batch = dict(c.execute("SELECT * FROM batches WHERE id=?",
+                               (take["batch_id"],)).fetchone())
+        order = dict(c.execute("SELECT * FROM orders WHERE id=?", (lp["order_id"],)).fetchone())
         at = now()
-        self.db.run("UPDATE loops SET status='accepted', decided_by=?, decided_at=? WHERE id=?",
-                    person.name, at, lp["id"])
-        ledger.append(self.db, self.s.ledger_jsonl, lp["id"], {
+        c.execute("UPDATE loops SET status='accepted', decided_by=?, decided_at=? WHERE id=?",
+                  (person.name, at, lp["id"]))
+        return ledger.append(c, lp["id"], {
             "order_id": order["id"],
             "zone": order["zone"],
             "role": lp["role"],
@@ -357,13 +401,54 @@ class Desk:
                      "source_format": take["source_format"],
                      "sample_rate": take["sample_rate"]},
             "split": {"stem": split["stem_name"], "file": split["path"],
-                      "sha256": split["sha256"], "splitter": type(self.splitter).__name__},
+                      "sha256": split["sha256"],
+                      **json.loads(take.get("split_info_json") or "{}")},
             "processing": lp["processing"],
             "readings": lp["readings"],
             "approved_by": person.name,
             "approver_role": person.role,
             "approved_at": at,
         })
+
+    # ----- one decision, one transaction -----
+
+    def _close(self, c, person: Person, ticket_id: int) -> None:
+        cur = c.execute("UPDATE tickets SET status='done', done_by=?, done_at=? WHERE id=? AND"
+                        " status='open'", (person.name, now(), ticket_id))
+        if cur.rowcount != 1:
+            raise DeskError("That ticket is already done.")
+
+    def _event(self, c, person: Person, what: str, oid: int, **detail) -> None:
+        c.execute("INSERT INTO events(at, person, order_id, what, detail_json) VALUES"
+                  " (?,?,?,?,?)", (now(), person.name, oid, what,
+                                   json.dumps(detail, sort_keys=True)))
+
+    def _enqueue(self, c, kind: str, not_before: str | None = None, **payload) -> None:
+        c.execute("INSERT INTO jobs(kind, heavy, payload_json, status, created_at, not_before)"
+                  " VALUES (?,?,?, 'queued', ?, ?)",
+                  (kind, int(kind in HEAVY_KINDS), json.dumps(payload), now(), not_before))
+
+    def _set_aside_later(self, c, paths: list[str]) -> None:
+        if paths:
+            self._enqueue(c, "set_aside", paths=paths, attempt=1)
+
+    def _set_aside(self, paths: list[str], attempt: int) -> None:
+        """Move files to set-aside. A file in use (Windows) is tried again later."""
+        busy = []
+        for rel in paths:
+            try:
+                files.set_aside(self.abs(rel), self.s.data_dir, self.s.set_aside_dir)
+            except files.SetAsideBusy:
+                busy.append(rel)
+        if not busy:
+            return
+        if attempt >= SET_ASIDE_ATTEMPTS:
+            raise RuntimeError("Still in use after every try, so left in place (set them aside "
+                               "by hand): " + ", ".join(busy))
+        later = (datetime.now(timezone.utc) + timedelta(seconds=SET_ASIDE_RETRY_S)).isoformat(
+            timespec="seconds")
+        with self.db.conn() as c:
+            self._enqueue(c, "set_aside", not_before=later, paths=busy, attempt=attempt + 1)
 
     # ----- queries for the pages -----
 
@@ -437,20 +522,19 @@ class Desk:
 
     # ----- jobs: one heavy job at a time -----
 
-    def enqueue(self, kind: str, **payload) -> int:
-        return self.db.run(
-            "INSERT INTO jobs(kind, heavy, payload_json, status, created_at)"
-            " VALUES (?,?,?, 'queued', ?)", kind, int(kind in HEAVY_KINDS),
-            json.dumps(payload), now())
+    def enqueue(self, kind: str, **payload) -> None:
+        with self.db.conn() as c:
+            self._enqueue(c, kind, **payload)
 
     def _handler(self, kind: str) -> Callable[..., None]:
         return {"generate": self._generate, "split": self._split,
-                "conform_take": self._conform_take}[kind]
+                "conform_take": self._conform_take, "set_aside": self._set_aside}[kind]
 
     def _claim(self, heavy: bool) -> dict | None:
         with self.db.conn() as c:
-            row = c.execute("SELECT * FROM jobs WHERE status='queued' AND heavy=? ORDER BY id"
-                            " LIMIT 1", (int(heavy),)).fetchone()
+            row = c.execute("SELECT * FROM jobs WHERE status='queued' AND heavy=? AND"
+                            " (not_before IS NULL OR not_before <= ?) ORDER BY id LIMIT 1",
+                            (int(heavy), now())).fetchone()
             if row is None:
                 return None
             cur = c.execute("UPDATE jobs SET status='running', started_at=? WHERE id=? AND"

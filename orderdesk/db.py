@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS takes (
     channels INTEGER NOT NULL,
     duration_s REAL NOT NULL,
     source_format TEXT NOT NULL,
+    split_info_json TEXT,               -- splitter, model, settings and timings
     status TEXT NOT NULL,               -- new, kept, tossed
     decided_by TEXT,
     decided_at TEXT
@@ -114,7 +115,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     error TEXT,
     created_at TEXT NOT NULL,
     started_at TEXT,
-    finished_at TEXT
+    finished_at TEXT,
+    not_before TEXT                     -- a retry waits until this time
 );
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
@@ -134,6 +136,9 @@ CREATE TABLE IF NOT EXISTS ledger (
 """
 
 
+MIGRATIONS = [("takes", "split_info_json", "TEXT"), ("jobs", "not_before", "TEXT")]
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -148,6 +153,11 @@ class Db:
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.conn() as c:
             c.executescript(SCHEMA)
+            # Columns added after a database was first made (stop 2).
+            for table, column, decl in MIGRATIONS:
+                have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+                if column not in have:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
     @contextmanager
     def conn(self) -> Iterator[sqlite3.Connection]:

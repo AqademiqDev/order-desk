@@ -32,6 +32,13 @@ class Settings:
     cap_day_usd: float = 5.0
     max_takes_per_request: int = 4
     people: list[Person] = field(default_factory=list)
+    # Stop 2: the stand-in generator's folder, and the Demucs environment.
+    stand_in_dir: Path | None = None
+    demucs_python: Path | None = None
+    demucs_models_dir: Path | None = None
+    demucs_model: str = "htdemucs_6s"
+    demucs_shifts: int = 1
+    demucs_timeout_s: float = 1800.0
 
     @property
     def db_path(self) -> Path:
@@ -67,10 +74,19 @@ def load(path: Path | None = None) -> Settings:
     if not data_dir.is_absolute():
         # Relative to the settings file, which sits beside the repo, not in it.
         data_dir = (path.parent / data_dir).resolve()
-    return from_dict(raw, data_dir)
+    return from_dict(raw, data_dir, base=path.parent)
 
 
-def from_dict(raw: dict, data_dir: Path) -> Settings:
+def from_dict(raw: dict, data_dir: Path, base: Path | None = None) -> Settings:
+    base = base or Path(data_dir).parent
+
+    def path_or_none(key: str) -> Path | None:
+        v = raw.get(key)
+        if not v:
+            return None
+        p = Path(v)
+        return p if p.is_absolute() else (base / p).resolve()
+
     people = [Person(p["name"], p.get("role", "operator")) for p in raw.get("people", [])]
     s = Settings(
         data_dir=Path(data_dir),
@@ -83,6 +99,12 @@ def from_dict(raw: dict, data_dir: Path) -> Settings:
         cap_day_usd=float(raw.get("cap_day_usd", 5.0)),
         max_takes_per_request=int(raw.get("max_takes_per_request", 4)),
         people=people,
+        stand_in_dir=path_or_none("stand_in_dir"),
+        demucs_python=path_or_none("demucs_python"),
+        demucs_models_dir=path_or_none("demucs_models_dir"),
+        demucs_model=raw.get("demucs_model", "htdemucs_6s"),
+        demucs_shifts=int(raw.get("demucs_shifts", 1)),
+        demucs_timeout_s=float(raw.get("demucs_timeout_s", 1800)),
     )
     for role in [p.role for p in people]:
         if role not in ("producer", "operator"):

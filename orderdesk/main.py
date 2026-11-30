@@ -56,6 +56,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         ctx.setdefault("person", who(request))
         ctx.setdefault("open_tickets", len(desk.open_tickets()))
         ctx.setdefault("simulated", getattr(desk.generator, "simulated", False))
+        ctx.setdefault("generator_label", desk.generator_label)
         return templates.TemplateResponse(request, name, ctx)
 
     def need_person(request: Request):

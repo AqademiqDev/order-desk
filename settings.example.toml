@@ -9,9 +9,10 @@ data_dir = "data"
 host = "127.0.0.1"
 port = 8765
 
-# "fake" makes synthetic test takes with no network (stop 1). "lyria" arrives at stop 3.
+# "fake" makes synthetic test takes with no network (stop 1); "local" plays back our own
+# audio (stop 2). "lyria" arrives at stop 3.
 generator = "fake"
-# "fake" returns the fake generator's parts (stop 1). "demucs" arrives at stop 2.
+# "fake" returns the fake generator's parts (stop 1); "demucs" is the real splitter (stop 2).
 splitter = "fake"
 
 # Length of a fake take in seconds.
@@ -21,6 +22,19 @@ fake_take_s = 75
 cap_order_usd = 2.00
 cap_day_usd = 5.00
 max_takes_per_request = 4
+
+# --- Stop 2 ---
+# "local" plays back audio we already own in place of Gemini: each take is the next file
+# from stand_in_dir (read only, never changed). Use it with splitter = "demucs".
+# stand_in_dir = "D:/path/to/our/own/mixes"
+
+# The Demucs environment: its own Python, so PyTorch stays out of the app (see README).
+# Relative paths are relative to this settings file.
+# demucs_python = "demucs-env/Scripts/python.exe"
+# demucs_models_dir = "models"
+demucs_model = "htdemucs_6s"
+demucs_shifts = 1
+demucs_timeout_s = 1800
 
 # People who can pick their name on the first screen.
 [[people]]

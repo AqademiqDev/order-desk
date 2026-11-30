@@ -53,6 +53,7 @@ def test_new_order_to_accepted_loops(desk, order_id):
         assert info.frames == card["length_samples"] and info.subtype == "PCM_24"
     decisions = {lp["id"]: lp["role"] != "air" for lp in loops}
     desk.review_loops(PRODUCER, review["id"], decisions)
+    desk.drain()  # Set-aside moves run as a job after the decision.
 
     accepted = desk.accepted_loops(order_id)
     assert {lp["role"] for lp in accepted} == {"bed", "sub"}
@@ -86,6 +87,7 @@ def test_tossed_takes_are_set_aside_not_deleted(desk, order_id, settings):
     t = one_ticket(desk, "take_audition")
     takes = desk.db.all("SELECT * FROM takes WHERE batch_id=?", t["ref_id"])
     desk.decide_takes(OPERATOR, t["id"], {r["id"]: False for r in takes})
+    desk.drain()
     for r in takes:
         assert not desk.abs(r["path"]).exists()
         moved = settings.set_aside_dir / r["path"]
@@ -169,7 +171,9 @@ def test_resume_after_a_stop_keeps_every_decision(settings, order_id, desk):
     del desk
 
     again = Desk(settings)
-    assert [j["status"] for j in again.jobs()] == ["queued"]
+    # The interrupted split runs again, beside the tossed take's set-aside move.
+    assert sorted((j["kind"], j["status"]) for j in again.jobs()) == [
+        ("set_aside", "queued"), ("split", "queued")]
     again.drain()
     assert one_ticket(again, "stem_pick")["ref_id"] == takes[0]["id"]
     statuses = {r["id"]: r["status"] for r in again.db.all("SELECT * FROM takes")}
@@ -215,3 +219,76 @@ def test_a_ticked_stem_needs_a_role_on_the_order(desk, order_id):
     with pytest.raises(DeskError, match="no lead card"):
         desk.pick_stems(OPERATOR, pick["id"], {sid: "lead"})
     assert desk.db.one("SELECT COUNT(*) n FROM splits WHERE status!='new'")["n"] == 0
+
+
+def test_a_file_in_use_is_set_aside_later_and_never_copied(desk, order_id, settings):
+    """Windows can't rename a file another handle holds open (the browser streaming a stem).
+    The decision still saves at once; the move waits and is tried again."""
+    import sys
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+    desk.drain()
+    t = one_ticket(desk, "take_audition")
+    take = dict(desk.db.one("SELECT * FROM takes WHERE batch_id=?", t["ref_id"]))
+    src = desk.abs(take["path"])
+    with open(src, "rb"):
+        desk.decide_takes(OPERATOR, t["id"], {take["id"]: False})
+        assert desk.db.one("SELECT status FROM takes WHERE id=?", take["id"])["status"] == "tossed"
+        assert not desk.open_tickets()
+        desk.drain()
+        if sys.platform == "win32":
+            # Still open: left in place, no copy made, and a retry is waiting.
+            assert src.exists()
+            assert not (settings.set_aside_dir / take["path"]).exists()
+            retry = desk.db.one("SELECT * FROM jobs WHERE kind='set_aside' AND status='queued'")
+            assert retry is not None and retry["not_before"] is not None
+    # The handle is closed: the retry, once due, moves it.
+    desk.db.run("UPDATE jobs SET not_before=NULL WHERE kind='set_aside' AND status='queued'")
+    desk.drain()
+    assert not src.exists()
+    assert cf.sha256_file(settings.set_aside_dir / take["path"]) == take["sha256"]
+    assert not desk.jobs()
+
+
+def test_a_file_still_busy_after_every_try_fails_with_a_clear_message(desk, monkeypatch):
+    from orderdesk import desk as desk_mod
+    from orderdesk import files
+
+    def busy(path, *a):
+        raise files.SetAsideBusy(str(path))
+
+    monkeypatch.setattr(files, "set_aside", busy)
+    with pytest.raises(RuntimeError, match="set them aside by hand"):
+        desk._set_aside(["orders/x.wav"], attempt=desk_mod.SET_ASIDE_ATTEMPTS)
+
+
+def test_a_ticket_can_be_decided_once(desk, order_id):
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+    desk.drain()
+    t = one_ticket(desk, "take_audition")
+    take = desk.db.one("SELECT id FROM takes WHERE batch_id=?", t["ref_id"])["id"]
+    desk.decide_takes(OPERATOR, t["id"], {take: True})
+    with pytest.raises(DeskError, match="already done"):
+        desk.decide_takes(PRODUCER, t["id"], {take: False})
+    assert len([j for j in desk.jobs() if j["kind"] == "split"]) == 1
+
+
+def test_a_decision_that_fails_part_way_changes_nothing(desk, order_id, monkeypatch):
+    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+    desk.drain()
+    t = one_ticket(desk, "take_audition")
+    take = desk.db.one("SELECT id FROM takes WHERE batch_id=?", t["ref_id"])["id"]
+    desk.decide_takes(OPERATOR, t["id"], {take: True})
+    desk.drain()
+    pick = one_ticket(desk, "stem_pick")
+    splits = desk.db.all("SELECT id, stem_name FROM splits WHERE take_id=?", take)
+    picks = {r["id"]: ("bed" if r["stem_name"] == "piano" else None) for r in splits}
+
+    def boom(*a, **k):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(desk, "_event", boom)
+    with pytest.raises(RuntimeError, match="disk full"):
+        desk.pick_stems(OPERATOR, pick["id"], picks)
+    assert {r["status"] for r in desk.db.all("SELECT status FROM splits")} == {"new"}
+    assert one_ticket(desk, "stem_pick")["id"] == pick["id"]
+    assert not desk.jobs()

@@ -21,7 +21,7 @@
   {% endif %}
 </header>
 {% if simulated %}
-<div class="sim">Test data: takes come from the fake generator. Nothing is sent to Gemini and nothing is charged; costs shown are what real takes would cost.</div>
+<div class="sim">Test data: takes come from {{ generator_label }}. Nothing is sent to Gemini and nothing is charged; costs shown are what real takes would cost.</div>
 {% endif %}
 <main>
 {% block body %}{% endblock %}

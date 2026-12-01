@@ -2,10 +2,14 @@
 
 The only module in Order Desk that talks to the network (tests/test_rules.py checks).
 
+- Two models: lyria-3-pro-preview (a full song) and lyria-3-clip-preview (a 30 s clip). They
+  are the two Lyria models our Google Cloud project lists (Model Garden, 1 Dec 2026), so the
+  full take uses Pro, not lyria-3.5.
 - One API call per take: a Lyria request returns one track. A call is single-turn: the
   prompt goes in, one audio track comes back (Gemini API music docs, read 29 Nov 2026).
-- WAV is asked for where the model offers it. Anything else (MP3 by default) is kept as the
-  raw take, and decoded to WAV for the rest of the lane; its source format says lossy.
+- WAV is asked for from the full-take model. The docs confirm WAV only for lyria-3.5, so the
+  first real Pro take checks it. Anything else (MP3 by default) is kept as the raw take, and
+  decoded to WAV for the rest of the lane; its source format says lossy.
 - Every raw take is kept: a take can't be made again, since Lyria has no seed.
 - The API key is read from a file outside the repo. It is never written, logged or shown,
   and is scrubbed from any error message.
@@ -23,12 +27,12 @@ import soundfile as sf
 from .base import Take
 
 # Models and what they return. Prices live in prompts.MODELS.
-FULL_TAKE = "lyria-3.5"
+FULL_TAKE = "lyria-3-pro-preview"
 CLIP = "lyria-3-clip-preview"
 MODELS = (FULL_TAKE, CLIP)
-# The docs offer WAV output for Lyria 3.5. The clip model is left on its default (MP3).
+# The full-take model is asked for WAV. The clip model is left on its default (MP3).
 WAV_MODELS = {FULL_TAKE}
-# Lyria 3.5 takes "a couple of minutes" to make a full song; allow well over that.
+# A full song takes "a couple of minutes" to make; allow well over that.
 DEFAULT_TIMEOUT_S = 600.0
 
 LOSSY_EXT = {"audio/mp3": "mp3", "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/opus": "ogg",

@@ -19,7 +19,7 @@ def one_ticket(desk, kind):
 
 
 def run_to_review(desk, oid, n=2):
-    desk.request_takes(OPERATOR, oid, "lyria-3.5", n, desk.draft_prompt(oid))
+    desk.request_takes(OPERATOR, oid, "lyria-3-pro-preview", n, desk.draft_prompt(oid))
     desk.drain()
     t = one_ticket(desk, "take_audition")
     takes = desk.db.all("SELECT id FROM takes WHERE batch_id=? ORDER BY id", t["ref_id"])
@@ -70,7 +70,7 @@ def test_ledger_rows_are_complete_and_match_the_files(desk, order_id, settings):
     assert len(rows) == 3
     for row in rows:
         assert row["origin"] == "gemini"
-        assert row["model"] == "lyria-3.5"
+        assert row["model"] == "lyria-3-pro-preview"
         assert row["prompt"] and row["generated_at"] and row["simulated"] is True
         assert row["approved_by"] == "Ridhwan" and row["approver_role"] == "producer"
         assert row["sha256"] == cf.sha256_file(desk.abs(row["file"]))
@@ -82,7 +82,7 @@ def test_ledger_rows_are_complete_and_match_the_files(desk, order_id, settings):
 
 
 def test_tossed_takes_are_set_aside_not_deleted(desk, order_id, settings):
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, desk.draft_prompt(order_id))
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 2, desk.draft_prompt(order_id))
     desk.drain()
     t = one_ticket(desk, "take_audition")
     takes = desk.db.all("SELECT * FROM takes WHERE batch_id=?", t["ref_id"])
@@ -96,7 +96,7 @@ def test_tossed_takes_are_set_aside_not_deleted(desk, order_id, settings):
 
 
 def test_every_take_must_be_decided(desk, order_id):
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, desk.draft_prompt(order_id))
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 2, desk.draft_prompt(order_id))
     desk.drain()
     t = one_ticket(desk, "take_audition")
     first = desk.db.one("SELECT id FROM takes WHERE batch_id=?", t["ref_id"])["id"]
@@ -107,30 +107,30 @@ def test_every_take_must_be_decided(desk, order_id):
 def test_the_gemini_lane_is_closed_when_generative_audio_is_off(desk):
     oid, _ = desk.create_order(PRODUCER, lobby_order(generative_on=False))
     with pytest.raises(DeskError, match="lane is closed"):
-        desk.request_takes(OPERATOR, oid, "lyria-3.5", 1, "Calm pads. Instrumental only.")
+        desk.request_takes(OPERATOR, oid, "lyria-3-pro-preview", 1, "Calm pads. Instrumental only.")
 
 
 def test_a_prompt_naming_the_client_or_venue_is_refused(desk, order_id):
     for prompt in ["Music for acme hotels lobby", "The GRAND   plaza at dusk"]:
         with pytest.raises(DeskError, match="No client or venue name"):
-            desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, prompt)
+            desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 1, prompt)
     assert desk.db.one("SELECT COUNT(*) n FROM batches")["n"] == 0
     # The drafted prompt never contains them.
-    assert not desk.check_request(order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+    assert not desk.check_request(order_id, "lyria-3-pro-preview", 1, desk.draft_prompt(order_id))
 
 
 def test_caps_refuse_before_any_call(desk, order_id):
     # Order cap 0.40: five full takes (0.40) fit, a sixth does not.
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 4, desk.draft_prompt(order_id))
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 4, desk.draft_prompt(order_id))
     desk.request_takes(OPERATOR, order_id, "lyria-3-clip-preview", 2, desk.draft_prompt(order_id))
     with pytest.raises(DeskError, match="over its cap"):
         desk.request_takes(OPERATOR, order_id, "lyria-3-clip-preview", 1,
                            desk.draft_prompt(order_id))
     # Day cap 0.60 across orders.
     other, _ = desk.create_order(PRODUCER, lobby_order(zone="Lounge"))
-    desk.request_takes(OPERATOR, other, "lyria-3.5", 2, desk.draft_prompt(other))
+    desk.request_takes(OPERATOR, other, "lyria-3-pro-preview", 2, desk.draft_prompt(other))
     with pytest.raises(DeskError, match="daily cap"):
-        desk.request_takes(OPERATOR, other, "lyria-3.5", 1, desk.draft_prompt(other))
+        desk.request_takes(OPERATOR, other, "lyria-3-pro-preview", 1, desk.draft_prompt(other))
     assert desk.db.one("SELECT COUNT(*) n FROM batches")["n"] == 3
 
 
@@ -140,7 +140,7 @@ def test_takes_per_request_limit(desk, order_id):
 
 
 def test_two_heavy_jobs_never_run_at_once(desk, order_id):
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 3, desk.draft_prompt(order_id))
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 3, desk.draft_prompt(order_id))
     desk.drain()
     t = one_ticket(desk, "take_audition")
     takes = desk.db.all("SELECT id FROM takes WHERE batch_id=?", t["ref_id"])
@@ -160,7 +160,7 @@ def test_two_heavy_jobs_never_run_at_once(desk, order_id):
 
 
 def test_resume_after_a_stop_keeps_every_decision(settings, order_id, desk):
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, desk.draft_prompt(order_id))
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 2, desk.draft_prompt(order_id))
     desk.drain()
     t = one_ticket(desk, "take_audition")
     takes = desk.db.all("SELECT id FROM takes WHERE batch_id=? ORDER BY id", t["ref_id"])
@@ -206,7 +206,7 @@ def test_a_changed_loop_file_is_not_accepted(desk, order_id):
 
 
 def test_a_ticked_stem_needs_a_role_on_the_order(desk, order_id):
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 1, desk.draft_prompt(order_id))
     desk.drain()
     t = one_ticket(desk, "take_audition")
     take = desk.db.one("SELECT id FROM takes WHERE batch_id=?", t["ref_id"])["id"]
@@ -225,7 +225,7 @@ def test_a_file_in_use_is_set_aside_later_and_never_copied(desk, order_id, setti
     """Windows can't rename a file another handle holds open (the browser streaming a stem).
     The decision still saves at once; the move waits and is tried again."""
     import sys
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 1, desk.draft_prompt(order_id))
     desk.drain()
     t = one_ticket(desk, "take_audition")
     take = dict(desk.db.one("SELECT * FROM takes WHERE batch_id=?", t["ref_id"]))
@@ -262,7 +262,7 @@ def test_a_file_still_busy_after_every_try_fails_with_a_clear_message(desk, monk
 
 
 def test_a_ticket_can_be_decided_once(desk, order_id):
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 1, desk.draft_prompt(order_id))
     desk.drain()
     t = one_ticket(desk, "take_audition")
     take = desk.db.one("SELECT id FROM takes WHERE batch_id=?", t["ref_id"])["id"]
@@ -273,7 +273,7 @@ def test_a_ticket_can_be_decided_once(desk, order_id):
 
 
 def test_a_decision_that_fails_part_way_changes_nothing(desk, order_id, monkeypatch):
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 1, desk.draft_prompt(order_id))
     desk.drain()
     t = one_ticket(desk, "take_audition")
     take = desk.db.one("SELECT id FROM takes WHERE batch_id=?", t["ref_id"])["id"]
@@ -303,7 +303,7 @@ class NoSplitter:
 
 def test_a_take_kept_whole_skips_the_split(settings, order_id):
     desk = Desk(settings, splitter=NoSplitter())
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, desk.draft_prompt(order_id))
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 2, desk.draft_prompt(order_id))
     desk.drain()
     t = one_ticket(desk, "take_audition")
     takes = [dict(r) for r in desk.db.all("SELECT * FROM takes WHERE batch_id=? ORDER BY id",
@@ -330,7 +330,7 @@ def test_a_take_kept_whole_skips_the_split(settings, order_id):
 
 def test_setting_aside_an_unused_whole_stem_leaves_the_take(settings, order_id):
     desk = Desk(settings, splitter=NoSplitter())
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 1, desk.draft_prompt(order_id))
     desk.drain()
     t = one_ticket(desk, "take_audition")
     take = dict(desk.db.one("SELECT * FROM takes WHERE batch_id=?", t["ref_id"]))
@@ -345,7 +345,7 @@ def test_setting_aside_an_unused_whole_stem_leaves_the_take(settings, order_id):
 
 
 def test_an_unknown_take_choice_is_refused(desk, order_id):
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, desk.draft_prompt(order_id))
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 1, desk.draft_prompt(order_id))
     desk.drain()
     t = one_ticket(desk, "take_audition")
     take = desk.db.one("SELECT id FROM takes WHERE batch_id=?", t["ref_id"])["id"]

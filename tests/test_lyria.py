@@ -102,12 +102,12 @@ def everything_written(desk) -> str:
 def test_full_takes_ask_for_wav_and_keep_the_bytes_as_they_came(settings, key_file, order_id):
     desk, client, seen = lyria_desk(settings, key_file, [reply(WAV, "audio/wav")] * 2)
     prompt = desk.draft_prompt(order_id)
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, prompt)
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 2, prompt)
     desk.drain()
     assert seen["key"] == KEY
     assert len(client.calls) == 2  # One call per take.
     for call in client.calls:
-        assert call["model"] == "lyria-3.5" and call["input"] == prompt
+        assert call["model"] == "lyria-3-pro-preview" and call["input"] == prompt
         assert call["response_format"] == {"type": "audio", "mime_type": "audio/wav"}
     takes = [dict(r) for r in desk.db.all("SELECT * FROM takes ORDER BY id")]
     assert [t["source_format"] for t in takes] == ["wav", "wav"]
@@ -178,7 +178,7 @@ class FakeApiError(Exception):
 def test_an_api_error_fails_the_batch_and_records_no_takes(settings, key_file, order_id):
     err = FakeApiError(f"400 INVALID_ARGUMENT: prompt blocked (request key={KEY})")
     desk, client, _ = lyria_desk(settings, key_file, [err])
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, "Calm pads. No vocals.")
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 2, "Calm pads. No vocals.")
     desk.drain()
     assert len(client.calls) == 1  # The batch stops at the first failure.
     batch = dict(desk.db.one("SELECT * FROM batches"))
@@ -196,7 +196,7 @@ def test_an_api_error_fails_the_batch_and_records_no_takes(settings, key_file, o
 def test_a_failure_part_way_keeps_the_paid_take_on_disk(settings, key_file, order_id):
     desk, client, _ = lyria_desk(settings, key_file, [
         reply(WAV, "audio/wav"), TimeoutError("read timed out")])
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, "Calm pads. No vocals.")
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 2, "Calm pads. No vocals.")
     desk.drain()
     batch = dict(desk.db.one("SELECT * FROM batches"))
     assert batch["status"] == "failed"
@@ -210,7 +210,7 @@ def test_a_failure_part_way_keeps_the_paid_take_on_disk(settings, key_file, orde
     assert kept.read_bytes() == WAV
     # The next request numbers its takes after the kept file, so nothing is overwritten.
     client.script = [reply(WAV, "audio/wav")]
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, "Calm pads. No vocals.")
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 1, "Calm pads. No vocals.")
     desk.drain()
     take = desk.db.one("SELECT * FROM takes")
     assert Path(take["path"]).name == "take-002.wav" and kept.read_bytes() == WAV
@@ -224,7 +224,7 @@ def test_a_failure_part_way_keeps_the_paid_take_on_disk(settings, key_file, orde
 ])
 def test_an_unusable_reply_fails_the_batch(settings, key_file, order_id, bad):
     desk, _, _ = lyria_desk(settings, key_file, [bad])
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, "Calm pads. No vocals.")
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 1, "Calm pads. No vocals.")
     desk.drain()
     assert desk.db.one("SELECT status FROM batches")["status"] == "failed"
     assert desk.db.one("SELECT COUNT(*) n FROM takes")["n"] == 0
@@ -265,15 +265,15 @@ def test_every_rule_refuses_before_any_call(settings, key_file, order_id):
     desk, client, _ = lyria_desk(settings, key_file, [])
     prompt = desk.draft_prompt(order_id)
     with pytest.raises(DeskError, match="1 to 4 takes"):
-        desk.request_takes(OPERATOR, order_id, "lyria-3.5", 5, prompt)
+        desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 5, prompt)
     with pytest.raises(DeskError, match="No client or venue name"):
-        desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, "Music for Acme Hotels")
+        desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 1, "Music for Acme Hotels")
     with pytest.raises(DeskError, match="over its cap"):  # Order cap 0.40 in the tests.
-        desk.request_takes(OPERATOR, order_id, "lyria-3.5", 4, prompt)
-        desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, prompt)
+        desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 4, prompt)
+        desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 2, prompt)
     closed, _ = desk.create_order(PRODUCER, lobby_order(zone="Closed", generative_on=False))
     with pytest.raises(DeskError, match="lane is closed"):
-        desk.request_takes(OPERATOR, closed, "lyria-3.5", 1, prompt)
+        desk.request_takes(OPERATOR, closed, "lyria-3-pro-preview", 1, prompt)
     assert client.calls == []  # Nothing was generated: the queued batch was never run.
 
 
@@ -281,18 +281,18 @@ def test_a_failed_batch_still_counts_what_it_was_charged(settings, key_file, ord
     desk, _, _ = lyria_desk(settings, key_file, [
         reply(WAV, "audio/wav"), reply(WAV, "audio/wav"), reply(WAV, "audio/wav"),
         FakeApiError("503 UNAVAILABLE")])
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 4, "Calm pads. No vocals.")
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 4, "Calm pads. No vocals.")
     desk.drain()
     assert desk.spent_order(order_id) == 0.24  # Three calls returned audio.
     # 0.24 + 0.08 + 0.08 = 0.40 is the cap; one more full take is over it.
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, "Calm pads. No vocals.")
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 2, "Calm pads. No vocals.")
     with pytest.raises(DeskError, match="over its cap"):
         desk.request_takes(OPERATOR, order_id, "lyria-3-clip-preview", 1, "Calm. No vocals.")
 
 
 def test_an_interrupted_generation_is_not_sent_again(settings, key_file, order_id):
     desk, client, _ = lyria_desk(settings, key_file, [])
-    desk.request_takes(OPERATOR, order_id, "lyria-3.5", 2, "Calm pads. No vocals.")
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 2, "Calm pads. No vocals.")
     job = desk._claim(False)  # The app stops while the calls are in flight.
     assert job["kind"] == "generate"
     del desk
@@ -316,3 +316,64 @@ def test_the_gemini_page_warns_and_asks_before_a_real_send(settings, key_file, o
         assert "Real Gemini." in page and 'data-real="1"' in page and "This is charged." in page
         assert "Test data" not in page
         assert KEY not in page
+
+
+def test_a_full_take_asks_lyria_3_pro_for_wav(settings, key_file, order_id):
+    desk, client, _ = lyria_desk(settings, key_file, [reply(WAV, "audio/wav")])
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 1, "Calm pads. No vocals.")
+    desk.drain()
+    assert len(client.calls) == 1
+    call = client.calls[0]
+    assert call["model"] == "lyria-3-pro-preview"
+    assert call["response_format"] == {"type": "audio", "mime_type": "audio/wav"}
+    assert lyria.FULL_TAKE == "lyria-3-pro-preview"
+    assert desk.db.one("SELECT cost_usd FROM batches")["cost_usd"] == 0.08
+
+
+def test_lyria_3_5_can_no_longer_be_asked_for(settings, key_file, order_id):
+    desk, client, _ = lyria_desk(settings, key_file, [])
+    with pytest.raises(DeskError, match="Unknown model 'lyria-3.5'"):
+        desk.request_takes(OPERATOR, order_id, "lyria-3.5", 1, "Calm pads. No vocals.")
+    assert client.calls == []
+
+
+def test_pages_still_show_a_batch_made_with_a_model_no_longer_offered(settings, key_file,
+                                                                       order_id):
+    """History isn't rewritten: a batch recorded as lyria-3.5 keeps that id and still shows."""
+    from fastapi.testclient import TestClient
+
+    from orderdesk import prompts
+    from orderdesk.main import create_app
+
+    desk, _, _ = lyria_desk(settings, key_file, [reply(WAV, "audio/wav"),
+                                                 FakeApiError("500 INTERNAL")])
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 1, "Calm pads. No vocals.")
+    desk.drain()
+    desk.request_takes(OPERATOR, order_id, "lyria-3-clip-preview", 1, "Calm pads. No vocals.")
+    desk.drain()
+    desk.db.run("UPDATE batches SET model='lyria-3.5'")  # As a pre-1 Dec 2026 batch.
+    take = dict(desk.db.one("SELECT * FROM takes"))
+    desk.decide_takes(OPERATOR, one_ticket(desk, "take_audition")["id"], {take["id"]: "whole"})
+    desk.drain()
+    split = desk.db.one("SELECT id FROM splits")["id"]
+    desk.pick_stems(OPERATOR, one_ticket(desk, "stem_pick")["id"], {split: "bed"})
+    desk.drain()
+    review = one_ticket(desk, "loop_review")
+    with TestClient(create_app(settings, desk, start_workers=False)) as c:
+        c.post("/person", data={"name": "Ridhwan", "next": "/orders"})
+        assert c.get(f"/listen/{review['id']}").status_code == 200
+        loop = desk.loops_for_take(take["id"])[0]
+        c.post(f"/listen/{review['id']}", data={f"loop_{loop['id']}": "accept"})
+        for url in ("/orders", f"/orders/{order_id}", "/library", f"/library?order={order_id}",
+                    f"/orders/{order_id}/gemini"):
+            r = c.get(url)
+            assert r.status_code == 200, url
+        assert "lyria-3.5" in c.get(f"/orders/{order_id}").text
+        assert "lyria-3.5" in c.get("/library").text
+        # The Gemini page offers only the models that exist now.
+        g = c.get(f"/orders/{order_id}/gemini").text
+        assert 'value="lyria-3-pro-preview"' in g and 'value="lyria-3.5"' not in g
+    assert ledger.entries(desk.db)[0]["model"] == "lyria-3.5"
+    # A cap still counts an unlisted model, at the highest current price.
+    assert prompts.cost("lyria-3.5", 2) == 0.16
+    assert desk.spent_order(order_id) == 0.08  # The failed clip charged nothing.

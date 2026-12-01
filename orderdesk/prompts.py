@@ -20,8 +20,10 @@ ROLE_WORDS = {
 }
 
 MODELS = {
-    # model id: (label, USD per take). Gemini API pricing page, read 29 Nov 2026.
-    "lyria-3.5": ("Full take, about two minutes", 0.08),
+    # model id: (label, USD per take). Gemini API pricing page, read 1 Dec 2026: USD 0.08 per
+    # song for Lyria 3 Pro Preview, USD 0.04 for the 30 s clip. Batches made with a model no
+    # longer listed here (lyria-3.5 before 1 Dec 2026) keep their id and recorded cost.
+    "lyria-3-pro-preview": ("Full take, about two minutes", 0.08),
     "lyria-3-clip-preview": ("30 second clip", 0.04),
 }
 
@@ -66,5 +68,18 @@ def names_in_prompt(prompt: str, names: list[str]) -> list[str]:
     return found
 
 
+# For a past batch whose model is no longer listed: count it at the highest price, so a cap
+# never undercounts.
+UNLISTED_PRICE = max(price for _, price in MODELS.values())
+
+
+def price(model: str) -> float:
+    return MODELS[model][1] if model in MODELS else UNLISTED_PRICE
+
+
+def label(model: str) -> str:
+    return MODELS[model][0] if model in MODELS else f"{model} (no longer offered)"
+
+
 def cost(model: str, n_takes: int) -> float:
-    return round(MODELS[model][1] * n_takes, 2)
+    return round(price(model) * n_takes, 2)

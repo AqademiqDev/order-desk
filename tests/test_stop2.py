@@ -72,7 +72,7 @@ GOOD_RUNNER = """
 def test_the_stand_in_generator_copies_files_in_turn(stand_ins, tmp_path):
     gen = LocalGenerator(stand_ins)
     before = {p.name: cf.sha256_file(p) for p in stand_ins.iterdir()}
-    takes = gen.generate(prompt="x", model="lyria-3.5", n=3, out_dir=tmp_path / "takes",
+    takes = gen.generate(prompt="x", model="lyria-3-pro-preview", n=3, out_dir=tmp_path / "takes",
                          first_index=1, order={"id": 1})
     assert [t.path.name for t in takes] == ["take-001.wav", "take-002.wav", "take-003.wav"]
     assert "stand-in: mix-1.wav" in takes[0].source_format
@@ -147,7 +147,7 @@ def test_a_missing_environment_fails_the_job_with_a_clear_message(tmp_path, stan
                    "people": [{"name": "Operator", "role": "operator"}]}, tmp_path / "data")
     desk = Desk(s)
     oid, _ = desk.create_order(PRODUCER, lobby_order())
-    desk.request_takes(OPERATOR, oid, "lyria-3.5", 1, desk.draft_prompt(oid))
+    desk.request_takes(OPERATOR, oid, "lyria-3-pro-preview", 1, desk.draft_prompt(oid))
     desk.drain()
     t = desk.open_tickets()[0]
     take = desk.db.one("SELECT id FROM takes")["id"]
@@ -165,7 +165,7 @@ def test_stand_in_takes_through_the_splitter_to_the_ledger(tmp_path, stand_ins):
     desk = Desk(s, splitter=DemucsSplitter(Path(sys.executable), tmp_path / "m",
                                            runner=runner))
     oid, _ = desk.create_order(PRODUCER, lobby_order())
-    desk.request_takes(OPERATOR, oid, "lyria-3.5", 1, desk.draft_prompt(oid))
+    desk.request_takes(OPERATOR, oid, "lyria-3-pro-preview", 1, desk.draft_prompt(oid))
     desk.drain()
     t = desk.open_tickets()[0]
     take = dict(desk.db.one("SELECT * FROM takes"))

@@ -177,7 +177,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         if redirect:
             return redirect
         return page(request, "gemini.html", o=desk.order(oid), prompt=desk.draft_prompt(oid),
-                    model="lyria-3.5", n=min(2, settings.max_takes_per_request), errors=[],
+                    model="lyria-3-pro-preview", n=min(2, settings.max_takes_per_request), errors=[],
                     **_spend(desk, settings, oid))
 
     @app.post("/orders/{oid}/gemini", response_class=HTMLResponse)

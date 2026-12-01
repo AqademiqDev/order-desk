@@ -62,8 +62,9 @@ The app refuses to start in lyria mode if the file is missing, empty or inside t
 The key is never written to the database, the ledger, a log or a page, and it is scrubbed
 from error messages.
 
-Each take is one API call. Lyria 3.5 (a full take, USD 0.08) is asked for WAV. The 30 s clip
-model (USD 0.04) stays on its default, MP3. A lossy take keeps its raw file and is decoded to
+Each take is one API call. Lyria 3 Pro (`lyria-3-pro-preview`, a full take, USD 0.08) is
+asked for WAV. The 30 s clip model (`lyria-3-clip-preview`, USD 0.04) stays on its default,
+MP3. A lossy take keeps its raw file and is decoded to
 WAV for the lane; its source format says lossy. A failed request records no takes. Audio that
 did come back is kept on disk and named in the order's log, and its cost still counts against
 the caps. A request interrupted by the app stopping is marked failed and never sent again,

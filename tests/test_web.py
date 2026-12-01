@@ -55,12 +55,12 @@ def test_a_full_order_in_the_browser(client):
     g = client.get(f"/orders/{oid}/gemini").text
     assert "Instrumental only, no vocals." in g
     refused = client.post(f"/orders/{oid}/gemini",
-                          data={"prompt": "Lobby music for Grand Plaza", "model": "lyria-3.5",
+                          data={"prompt": "Lobby music for Grand Plaza", "model": "lyria-3-pro-preview",
                                 "n": "1"})
     assert "Not sent." in refused.text
     client.post(f"/orders/{oid}/gemini",
                 data={"prompt": "Warm lobby pads. Instrumental only, no vocals.",
-                      "model": "lyria-3.5", "n": "2"})
+                      "model": "lyria-3-pro-preview", "n": "2"})
     client.desk.drain()
 
     listen = client.get("/listen").text

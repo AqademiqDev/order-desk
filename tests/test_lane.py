@@ -352,3 +352,32 @@ def test_an_unknown_take_choice_is_refused(desk, order_id):
     with pytest.raises(DeskError, match="split, used whole or tossed"):
         desk.decide_takes(OPERATOR, t["id"], {take: "maybe"})
     assert one_ticket(desk, "take_audition")["id"] == t["id"]
+
+
+def test_a_wrong_ledger_row_is_corrected_by_a_later_row(desk, order_id, settings):
+    from fastapi.testclient import TestClient
+
+    from orderdesk.main import create_app
+
+    review, _ = run_to_review(desk, order_id)
+    loops = desk.loops_for_take(review["ref_id"])
+    desk.review_loops(PRODUCER, review["id"], {lp["id"]: True for lp in loops})
+    first = desk.db.one("SELECT * FROM ledger ORDER BY id LIMIT 1")
+    before = [tuple(r) for r in desk.db.all("SELECT * FROM ledger")]
+    with desk.db.conn() as c:
+        text = ledger.correct(c, first["id"], "Accepted by a tester, not the producer.", "QA")
+    ledger.mirror(settings.ledger_jsonl, [text])
+    after = [tuple(r) for r in desk.db.all("SELECT * FROM ledger")]
+    assert after[:len(before)] == before  # Nothing earlier changed.
+    row = ledger.entries(desk.db)[-1]
+    assert ledger.is_correction(row) and row["corrects_row"] == first["id"]
+    assert row["loop_id"] == first["loop_id"] and row["recorded_by"] == "QA"
+    assert settings.ledger_jsonl.read_text(encoding="utf-8").splitlines()[-1] == text
+    with pytest.raises(ValueError, match="No ledger row"):
+        with desk.db.conn() as c:
+            ledger.correct(c, 9999, "x", "QA")
+    with TestClient(create_app(settings, desk, start_workers=False)) as client:
+        client.post("/person", data={"name": "Ridhwan", "next": "/orders"})
+        page = client.get("/library").text
+        assert "Ledger correction" in page and "Accepted by a tester, not the producer." in page
+        assert page.count("Ledger correction") == 1

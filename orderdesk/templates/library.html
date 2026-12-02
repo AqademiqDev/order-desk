@@ -17,6 +17,7 @@
     <strong>{{ lp.role }} · loop {{ lp.id }}</strong>
     <span><span class="pill">{{ lp.origin }}</span>{% if lp.simulated %} <span class="pill">test data</span>{% endif %}</span>
   </div>
+  {% for k in lp.corrections %}<div class="flag">⚑ Ledger correction ({{ k.at[:16].replace('T',' ') }}, recorded by {{ k.recorded_by }}): {{ k.note }}</div>{% endfor %}
   <div class="row" style="margin-top:6px">
     <div style="flex:2 1 360px">
       <audio controls preload="none" src="/audio/loop/{{ lp.id }}?view=thrice"></audio>

@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from . import conform as cf
-from . import intake, prompts
+from . import intake, ledger, prompts
 from .desk import Desk, DeskError
 from .settings import Settings
 from .settings import load as load_settings
@@ -267,10 +267,16 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         loops = desk.accepted_loops(int(order) if order.isdigit() else None)
         if role:
             loops = [lp for lp in loops if lp["role"] == role]
-        approvals = {r["loop_id"]: r for r in _ledger_rows(desk)}
+        rows = _ledger_rows(desk)
+        approvals = {r["loop_id"]: r for r in rows if not ledger.is_correction(r)}
+        corrections: dict[int, list[dict]] = {}
+        for r in rows:
+            if ledger.is_correction(r):
+                corrections.setdefault(r["loop_id"], []).append(r)
         for lp in loops:
             lp["seconds"] = lp["length_samples"] / intake.SAMPLE_RATE
             lp["ledger"] = approvals.get(lp["id"])
+            lp["corrections"] = corrections.get(lp["id"], [])
         return page(request, "library.html", loops=loops, role=role, order=order)
 
     @app.get("/library/ledger.jsonl")

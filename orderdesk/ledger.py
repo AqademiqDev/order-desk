@@ -23,6 +23,20 @@ def append(c: sqlite3.Connection, loop_id: int, entry: dict) -> str:
     return text
 
 
+def correct(c: sqlite3.Connection, ledger_row_id: int, note: str, recorded_by: str) -> str:
+    """Append a correction to an earlier row. Rows are never changed, so a wrong row is
+    answered by a later one that names it. Returns its JSON text for the mirror."""
+    row = c.execute("SELECT loop_id FROM ledger WHERE id=?", (ledger_row_id,)).fetchone()
+    if row is None:
+        raise ValueError(f"No ledger row {ledger_row_id}.")
+    return append(c, row[0], {"kind": "correction", "corrects_row": ledger_row_id,
+                              "note": note, "recorded_by": recorded_by})
+
+
+def is_correction(entry: dict) -> bool:
+    return entry.get("kind") == "correction"
+
+
 def mirror(jsonl: Path, texts: list[str]) -> None:
     """Append committed rows to the JSONL mirror."""
     if not texts:

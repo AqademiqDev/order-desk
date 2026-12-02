@@ -377,3 +377,101 @@ def test_pages_still_show_a_batch_made_with_a_model_no_longer_offered(settings, 
     # A cap still counts an unlisted model, at the highest current price.
     assert prompts.cost("lyria-3.5", 2) == 0.16
     assert desk.spent_order(order_id) == 0.08  # The failed clip charged nothing.
+
+
+# ----- Vertex AI: Google Cloud sign-in, no key -----
+
+PROJECT = "393711057733"
+
+
+def vertex_settings(tmp_path, **extra):
+    return from_dict({"generator": "lyria", "splitter": "demucs",
+                      "demucs_python": str(tmp_path / "never-run" / "python.exe"),
+                      "lyria_backend": "vertex",
+                      "gcp_project": PROJECT, "gcp_location": "global",
+                      "people": [{"name": "Operator", "role": "operator"},
+                                 {"name": "Ridhwan", "role": "producer"}], **extra},
+                     tmp_path / "data")
+
+
+def vertex_desk(settings, script, monkeypatch):
+    client = FakeClient(script)
+    seen = {}
+
+    def factory(project, location):
+        seen.update(project=project, location=location)
+        return client
+
+    monkeypatch.setattr(lyria, "check_google_sign_in", lambda: None)
+    monkeypatch.setattr(lyria, "_vertex_client", factory)
+    return Desk(settings), client, seen
+
+
+def test_vertex_sends_model_and_prompt_only_and_keeps_the_mp3(tmp_path, monkeypatch):
+    s = vertex_settings(tmp_path)
+    desk, client, seen = vertex_desk(s, [reply(MP3, "audio/mpeg")], monkeypatch)
+    assert repr(desk.generator) == ("LyriaGenerator(vertex, project='393711057733', "
+                                    "location='global')")
+    oid, _ = desk.create_order(PRODUCER, lobby_order())
+    prompt = desk.draft_prompt(oid)
+    desk.request_takes(OPERATOR, oid, "lyria-3-pro-preview", 1, prompt)
+    desk.drain()
+    assert seen == {"project": PROJECT, "location": "global"}
+    # Vertex refuses an audio format without a bit rate, so none is sent: MP3 comes back.
+    assert client.calls == [{"model": "lyria-3-pro-preview", "input": prompt, "timeout": 600.0}]
+    take = dict(desk.db.one("SELECT * FROM takes"))
+    assert take["source_format"] == "mp3 (lossy)"
+    assert desk.abs(take["raw_path"]).read_bytes() == MP3
+    assert desk.db.one("SELECT cost_usd FROM batches")["cost_usd"] == 0.08
+
+
+def test_vertex_needs_no_key_file_but_a_project_and_a_sign_in(tmp_path, monkeypatch):
+    from google.auth.exceptions import DefaultCredentialsError
+
+    import google.auth
+
+    # No key file anywhere in these settings, and the desk starts.
+    monkeypatch.setattr(lyria, "check_google_sign_in", lambda: None)
+    assert type(Desk(vertex_settings(tmp_path)).generator).__name__ == "LyriaGenerator"
+    with pytest.raises(SystemExit, match="needs gcp_project"):
+        Desk(vertex_settings(tmp_path, gcp_project=""))
+    with pytest.raises(SystemExit, match="Unknown lyria_backend"):
+        Desk(vertex_settings(tmp_path, lyria_backend="cloud"))
+    # Without Application Default Credentials the app refuses to start.
+    monkeypatch.undo()
+
+    def no_adc(*a, **k):
+        raise DefaultCredentialsError("not found")
+
+    monkeypatch.setattr(google.auth, "default", no_adc)
+    from orderdesk.lanes.lyria import check_google_sign_in as real_check
+    monkeypatch.setattr(lyria, "check_google_sign_in", real_check)
+    with pytest.raises(SystemExit, match="gcloud auth application-default login"):
+        Desk(vertex_settings(tmp_path))
+
+
+def test_vertex_errors_fail_the_batch(tmp_path, monkeypatch):
+    err = FakeApiError("400 invalid_request: Unable to submit request because bit_rate must "
+                       "be positive.")
+    s = vertex_settings(tmp_path)
+    desk, _, _ = vertex_desk(s, [err], monkeypatch)
+    oid, _ = desk.create_order(PRODUCER, lobby_order())
+    desk.request_takes(OPERATOR, oid, "lyria-3-clip-preview", 1, "Calm pads. No vocals.")
+    desk.drain()
+    b = dict(desk.db.one("SELECT * FROM batches"))
+    assert b["status"] == "failed" and b["cost_usd"] == 0.0 and "bit_rate" in b["error"]
+    assert desk.db.one("SELECT COUNT(*) n FROM takes")["n"] == 0
+
+
+def test_the_gemini_page_names_vertex(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from orderdesk.main import create_app
+
+    s = vertex_settings(tmp_path)
+    desk, _, _ = vertex_desk(s, [], monkeypatch)
+    oid, _ = desk.create_order(PRODUCER, lobby_order())
+    with TestClient(create_app(s, desk, start_workers=False)) as c:
+        c.post("/person", data={"name": "Operator", "next": "/orders"})
+        page = c.get(f"/orders/{oid}/gemini").text
+        assert "Real Gemini." in page and "Vertex AI in our Google Cloud project" in page

@@ -25,6 +25,7 @@ from .lanes.base import SUGGESTED_ROLE, Generator, Splitter
 from .lanes.demucs_splitter import DemucsSplitter
 from .lanes.fake import FakeGenerator, FakeSplitter
 from .lanes.local import LocalGenerator
+from .lanes import lyria
 from .lanes.lyria import LyriaGenerator
 from .settings import REPO_ROOT, Person, Settings
 
@@ -72,6 +73,16 @@ class Desk:
                          "'lyria'.")
 
     def _make_lyria(self) -> Generator:
+        if self.s.lyria_backend == lyria.VERTEX:
+            if not self.s.gcp_project:
+                raise SystemExit("lyria_backend = 'vertex' needs gcp_project in the settings.")
+            lyria.check_google_sign_in()
+            return LyriaGenerator(backend=lyria.VERTEX, project=self.s.gcp_project,
+                                  location=self.s.gcp_location,
+                                  timeout_s=self.s.gemini_timeout_s)
+        if self.s.lyria_backend != lyria.GEMINI_API:
+            raise SystemExit(f"Unknown lyria_backend {self.s.lyria_backend!r}; use 'vertex' "
+                             "or 'gemini_api'.")
         key_file = self.s.gemini_key_file
         if not key_file:
             raise SystemExit("generator = 'lyria' needs gemini_key_file in the settings.")
@@ -116,7 +127,10 @@ class Desk:
     def generator_label(self) -> str:
         return {"FakeGenerator": "the fake generator (synthetic takes)",
                 "LocalGenerator": "the stand-in generator (local audio we already own)",
-                "LyriaGenerator": "Lyria, through the paid Gemini API"}.get(
+                "LyriaGenerator": (
+                    "Lyria, through Vertex AI in our Google Cloud project"
+                    if getattr(self.generator, "backend", "") == "vertex"
+                    else "Lyria, through the paid Gemini API")}.get(
             type(self.generator).__name__, type(self.generator).__name__)
 
     def person(self, name: str | None) -> Person | None:

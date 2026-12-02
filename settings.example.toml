@@ -37,10 +37,15 @@ demucs_shifts = 1
 demucs_timeout_s = 1800
 
 # --- Stop 3 ---
-# "lyria" makes real, paid takes through the Gemini API. It needs gemini_key_file: a text
-# file OUTSIDE the repo holding the API key alone on its first line (no quotes, no name=).
-# The app refuses to start with generator = "lyria" if the file is missing, empty or inside
-# the repo. The key is never written to the database, the ledger, a log or a page.
+# "lyria" makes real, paid takes. Two ways in:
+# - lyria_backend = "vertex": Vertex AI in a Google Cloud project, signed in with
+#   `gcloud auth application-default login` (no key). Needs gcp_project. The app refuses to
+#   start if this machine has no Google Cloud sign-in.
+# - lyria_backend = "gemini_api": the Gemini API with gemini_key_file, a text file OUTSIDE the
+#   repo holding the API key alone on its first line. The key is never written or shown.
+lyria_backend = "vertex"
+# gcp_project = "<project id or number>"
+gcp_location = "global"
 # gemini_key_file = "C:/Users/<you>/.orderdesk/gemini-api-key.txt"
 gemini_timeout_s = 600
 

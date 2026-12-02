@@ -52,19 +52,33 @@ Demucs checks each file's hash.
 In `settings.toml`, set `splitter = "demucs"` and `demucs_python`. For stand-in takes, also
 set `generator = "local"` and `stand_in_dir`.
 
-## The Gemini key (stop 3)
+## Signing in to Lyria (stop 3)
 
-Create a plain text file outside the repo that holds the API key alone on its first line,
-with no quotes and no `name=`. For example `C:\Users\<you>\.orderdesk\gemini-api-key.txt`.
-Point `gemini_key_file` in `settings.toml` at it and set `generator = "lyria"`.
+Order Desk reaches Lyria one of two ways, set by `lyria_backend` in `settings.toml`.
 
-The app refuses to start in lyria mode if the file is missing, empty or inside the repo.
-The key is never written to the database, the ledger, a log or a page, and it is scrubbed
-from error messages.
+**Vertex AI (`lyria_backend = "vertex"`, what R13 uses).** No API key. Sign in once on the
+machine with the Google Cloud CLI, using an account that has `roles/aiplatform.user` (or owner)
+on the project, with the Vertex AI API enabled:
 
-Each take is one API call. Lyria 3 Pro (`lyria-3-pro-preview`, a full take, USD 0.08) is
-asked for WAV. The 30 s clip model (`lyria-3-clip-preview`, USD 0.04) stays on its default,
-MP3. A lossy take keeps its raw file and is decoded to
+```powershell
+gcloud auth application-default login
+gcloud auth application-default set-quota-project PROJECT_ID
+```
+
+Then set `gcp_project` (its ID or number) and `gcp_location = "global"`. The app refuses to
+start without a Google Cloud sign-in on the machine. The credentials stay in gcloud's own
+folder; the app never reads them out or stores them.
+
+**Gemini API (`lyria_backend = "gemini_api"`).** Put the API key alone on the first line of a
+text file outside the repo, and point `gemini_key_file` at it. The app refuses to start if the
+file is missing, empty or inside the repo. The key is never written to the database, the
+ledger, a log or a page, and it is scrubbed from error messages.
+
+Each take is one API call. The models are Lyria 3 Pro (`lyria-3-pro-preview`, a full take,
+USD 0.08) and the 30 s clip (`lyria-3-clip-preview`, USD 0.04); the prices are the Gemini API's
+and are used for the caps. On Vertex no output format is asked for, because Vertex refuses an
+audio format without a bit rate, so takes come back as MP3. On the Gemini API the full take
+is asked for WAV. A lossy take keeps its raw file and is decoded to
 WAV for the lane; its source format says lossy. A failed request records no takes. Audio that
 did come back is kept on disk and named in the order's log, and its cost still counts against
 the caps. A request interrupted by the app stopping is marked failed and never sent again,

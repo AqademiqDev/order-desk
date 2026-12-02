@@ -1,18 +1,23 @@
-"""The real generator: Google's Lyria models through the Gemini API (google-genai SDK).
+"""The real generator: Google's Lyria models, through Vertex AI or the Gemini API.
 
 The only module in Order Desk that talks to the network (tests/test_rules.py checks).
 
+- Two ways in, both through the google-genai SDK's interactions API:
+  - "vertex" (the default for R13): Vertex AI in our Google Cloud project, signed in with
+    Google Cloud Application Default Credentials (`gcloud auth application-default login`).
+    No API key. Lyria 3 is served at the "global" location.
+  - "gemini_api": the Gemini API (Google AI Studio), with an API key read from a file
+    outside the repo. The key is never written, logged or shown, and is scrubbed from any
+    error message.
 - Two models: lyria-3-pro-preview (a full song) and lyria-3-clip-preview (a 30 s clip). They
-  are the two Lyria models our Google Cloud project lists (Model Garden, 1 Dec 2026), so the
-  full take uses Pro, not lyria-3.5.
+  are the two Lyria models our Google Cloud project lists (Model Garden, 1 Dec 2026).
 - One API call per take: a Lyria request returns one track. A call is single-turn: the
-  prompt goes in, one audio track comes back (Gemini API music docs, read 29 Nov 2026).
-- WAV is asked for from the full-take model. The docs confirm WAV only for lyria-3.5, so the
-  first real Pro take checks it. Anything else (MP3 by default) is kept as the raw take, and
-  decoded to WAV for the rest of the lane; its source format says lossy.
+  prompt goes in, one audio track comes back.
+- Output format. On Vertex no format is asked for: Vertex refuses an audio format without a
+  bit rate (seen 2 Dec 2026), and Google's Vertex example sends none and gets MP3. On the
+  Gemini API the full-take model is asked for WAV. A lossy take (MP3) is kept as the raw
+  take and decoded to WAV for the rest of the lane; its source format says lossy.
 - Every raw take is kept: a take can't be made again, since Lyria has no seed.
-- The API key is read from a file outside the repo. It is never written, logged or shown,
-  and is scrubbed from any error message.
 """
 
 from __future__ import annotations
@@ -30,8 +35,14 @@ from .base import Take
 FULL_TAKE = "lyria-3-pro-preview"
 CLIP = "lyria-3-clip-preview"
 MODELS = (FULL_TAKE, CLIP)
-# The full-take model is asked for WAV. The clip model is left on its default (MP3).
+# On the Gemini API the full-take model is asked for WAV. The clip model, and everything on
+# Vertex, is left on its default (MP3).
 WAV_MODELS = {FULL_TAKE}
+VERTEX = "vertex"
+GEMINI_API = "gemini_api"
+BACKENDS = (VERTEX, GEMINI_API)
+# Lyria 3 on Vertex is served at the global location (Vertex music docs, read 2 Dec 2026).
+DEFAULT_VERTEX_LOCATION = "global"
 # A full song takes "a couple of minutes" to make; allow well over that.
 DEFAULT_TIMEOUT_S = 600.0
 
@@ -67,36 +78,85 @@ def read_key(path: Path) -> str:
 
 
 def _sdk_client(api_key: str) -> Any:
+    """The Gemini API client, signed in with an API key."""
     from google import genai  # Imported here so the app runs without it in the fake lanes.
 
     return genai.Client(api_key=api_key)
 
 
+def _vertex_client(project: str, location: str) -> Any:
+    """The Vertex AI client, signed in with Application Default Credentials."""
+    from google import genai
+
+    return genai.Client(vertexai=True, project=project, location=location)
+
+
+def check_google_sign_in() -> None:
+    """Refuse to start without Application Default Credentials on this machine.
+
+    Reads the local credentials file only: no token is fetched and nothing is printed.
+    """
+    import google.auth
+    from google.auth.exceptions import DefaultCredentialsError
+
+    try:
+        google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+    except DefaultCredentialsError as e:
+        raise SystemExit(
+            "No Google Cloud sign-in on this machine. Run: gcloud auth application-default "
+            f"login (then set-quota-project). ({type(e).__name__})") from None
+
+
 class LyriaGenerator:
     simulated = False
 
-    def __init__(self, key_file: Path, timeout_s: float = DEFAULT_TIMEOUT_S,
-                 client_factory: Callable[[str], Any] = _sdk_client):
-        self.key_file = Path(key_file)
-        self._key = read_key(self.key_file)  # Fails at start if missing or empty.
+    def __init__(self, key_file: Path | None = None, timeout_s: float = DEFAULT_TIMEOUT_S,
+                 client_factory: Callable[..., Any] | None = None, *,
+                 backend: str = GEMINI_API, project: str | None = None,
+                 location: str = DEFAULT_VERTEX_LOCATION):
+        if backend not in BACKENDS:
+            raise SystemExit(f"Unknown Lyria backend {backend!r}; use one of {BACKENDS}.")
+        self.backend = backend
         self.timeout_s = timeout_s
-        self._client_factory = client_factory
         self._client: Any = None
+        self._key = ""
+        self.key_file: Path | None = None
+        if backend == GEMINI_API:
+            if key_file is None:
+                raise SystemExit("The Gemini API needs gemini_key_file in the settings.")
+            self.key_file = Path(key_file)
+            self._key = read_key(self.key_file)  # Fails at start if missing or empty.
+            factory = client_factory or _sdk_client
+            self._make_client = lambda: factory(self._key)
+        else:
+            if not project:
+                raise SystemExit("Vertex AI needs gcp_project in the settings.")
+            self.project, self.location = str(project), location
+            factory = client_factory or _vertex_client
+            self._make_client = lambda: factory(self.project, self.location)
 
     def __repr__(self) -> str:  # Never show the key.
-        return f"LyriaGenerator(key_file={str(self.key_file)!r})"
+        if self.backend == VERTEX:
+            return f"LyriaGenerator(vertex, project={self.project!r}, location={self.location!r})"
+        return f"LyriaGenerator(gemini_api, key_file={str(self.key_file)!r})"
 
     def _scrub(self, text: str) -> str:
         return text.replace(self._key, "[api key]") if self._key else text
 
+    def request(self, model: str, prompt: str) -> dict:
+        """The arguments of one call, as sent."""
+        kw: dict = {"model": model, "input": prompt}
+        if self.backend == GEMINI_API and model in WAV_MODELS:
+            kw["response_format"] = {"type": "audio", "mime_type": "audio/wav"}
+        elif self.backend == GEMINI_API:
+            kw["response_format"] = {"type": "audio"}
+        return kw
+
     def _call(self, model: str, prompt: str) -> tuple[bytes, str]:
         if self._client is None:
-            self._client = self._client_factory(self._key)
-        fmt: dict = {"type": "audio"}
-        if model in WAV_MODELS:
-            fmt["mime_type"] = "audio/wav"
-        interaction = self._client.interactions.create(
-            model=model, input=prompt, response_format=fmt, timeout=self.timeout_s)
+            self._client = self._make_client()
+        interaction = self._client.interactions.create(**self.request(model, prompt),
+                                                       timeout=self.timeout_s)
         status = getattr(interaction, "status", None)
         if status != "completed":
             raise LyriaError(f"Lyria returned status {status!r}, not 'completed'.")

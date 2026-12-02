@@ -42,6 +42,10 @@ class Settings:
     # Stop 3: the paid Lyria generator. The key lives in a file outside the repo.
     gemini_key_file: Path | None = None
     gemini_timeout_s: float = 600.0
+    # How Lyria is reached: "vertex" (Google Cloud sign-in, no key) or "gemini_api" (key file).
+    lyria_backend: str = "gemini_api"
+    gcp_project: str | None = None
+    gcp_location: str = "global"
 
     @property
     def db_path(self) -> Path:
@@ -110,6 +114,9 @@ def from_dict(raw: dict, data_dir: Path, base: Path | None = None) -> Settings:
         demucs_timeout_s=float(raw.get("demucs_timeout_s", 1800)),
         gemini_key_file=path_or_none("gemini_key_file"),
         gemini_timeout_s=float(raw.get("gemini_timeout_s", 600)),
+        lyria_backend=raw.get("lyria_backend", "gemini_api"),
+        gcp_project=(str(raw["gcp_project"]) if raw.get("gcp_project") else None),
+        gcp_location=raw.get("gcp_location", "global"),
     )
     for role in [p.role for p in people]:
         if role not in ("producer", "operator"):

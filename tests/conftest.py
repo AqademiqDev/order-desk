@@ -75,3 +75,18 @@ def no_real_gemini_calls(monkeypatch):
         raise AssertionError("A test tried to build a real Gemini client.")
 
     monkeypatch.setattr(lyria, "_sdk_client", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_real_vertex_calls(monkeypatch):
+    """No test may reach Vertex AI or read this machine's real Google Cloud sign-in."""
+    from orderdesk.lanes import lyria
+
+    def refuse(*a, **k):
+        raise AssertionError("A test tried to build a real Vertex AI client.")
+
+    def no_sign_in_read():
+        raise AssertionError("A test tried to read the real Google Cloud sign-in.")
+
+    monkeypatch.setattr(lyria, "_vertex_client", refuse)
+    monkeypatch.setattr(lyria, "check_google_sign_in", no_sign_in_read)

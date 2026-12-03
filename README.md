@@ -4,13 +4,14 @@ One desk for every stem we make (R13 Labs). A small web app that runs on a lapto
 in the browser. The plan is in `../R13 Order Desk Briefing v0.5.pdf`; step 1's build plan is
 `../step-1-plan.md`.
 
-**Status, 30 Nov 2026:** step 1, stops 1 to 3 are built. Stop 3's real run waits for the
-producer's go-ahead.
-- Stop 1 runs the Gemini lane on test data, with a fake generator and a fake splitter.
-- Stop 2 adds the real splitter (Demucs `htdemucs_6s`, run locally) and a stand-in generator
-  that plays back audio we already own in place of Gemini.
-- Stop 3 adds the real generator: Lyria through the paid Gemini API (`orderdesk/lanes/lyria.py`).
-  It is tested only with a fake SDK client; the test suite can't reach Google.
+**Status, 3 Dec 2026:** step 1 is done (a real Lyria run on 2 Dec gave five accepted loops).
+Step 2 is under way (plan: `../step-2-plan.md`). Its stop 1 brings step 1 into line with the
+house format and the handover:
+- mono loops unless the order says stereo, the order's high-pass (90 Hz, 12 dB/oct by default)
+  and an optional speech pocket, all run round the loop;
+- Keep, Toss and Change on every listening question, with the A and B listen;
+- our Prism Stem Splitter over HTTP (`splitter = "http"`), with crash recovery and a disk guard;
+- unused files move to `_to_delete`.
 
 ## Run it
 
@@ -107,7 +108,7 @@ because it may already have been charged.
 - A person decides every sound. The app suggests and measures, but never keeps, ticks or
   accepts anything on its own.
 - The app never deletes. Tossed takes, unticked stems and rejected loops move to
-  `data/set-aside/`.
+  `data/_to_delete/`.
 - The app never sends anything to a client. Its only outside call, from stop 3, is to the
   Gemini API.
 - Every accepted loop gets a ledger row, in SQLite and in `data/ledger.jsonl`. The row

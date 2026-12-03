@@ -1,0 +1,4 @@
+Proposed line for the stem factory's CLAUDE.md, under "Rules that always apply" (the human
+adds it, with docs/11_LISTENING_DESK.md, then reviews and promotes as usual):
+
+12. **Listening checks go through the listening desk** (`docs/11_LISTENING_DESK.md`). Write a ticket into `renders/_desk/inbox/<ticket_id>/` (audio first, `ticket.json` last) instead of a copy command and a pasted checklist, tell the human its id, and stop. When the human says it is answered, read `renders/_desk/answers/<ticket_id>.json`, record every answer word for word, and move the ticket to `renders/_desk/done/`.

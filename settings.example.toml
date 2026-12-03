@@ -23,6 +23,11 @@ split_timeout_s = 7200
 # A split is refused when the data drive has less than this free (GB).
 min_free_gb = 5
 
+# --- Step 2: the factory's listening desk ---
+# The workshop's renders/_desk folder. Factory sessions drop tickets in its inbox/; Order Desk
+# writes the answers in its answers/ and nowhere else. On the producer's laptop (WSL):
+# factory_desk_dir = "//wsl.localhost/Ubuntu/home/<user>/stem-factory-dev/renders/_desk"
+
 # Length of a fake take in seconds.
 fake_take_s = 75
 

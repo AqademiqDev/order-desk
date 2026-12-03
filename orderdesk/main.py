@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from . import conform as cf
+from . import bridge as br
 from . import changes, intake, ledger, prompts
 from .desk import Desk, DeskError
 from .settings import Settings
@@ -54,7 +55,9 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
 
     def page(request: Request, name: str, **ctx) -> HTMLResponse:
         ctx.setdefault("person", who(request))
-        ctx.setdefault("open_tickets", len(desk.open_tickets()))
+        ctx.setdefault("open_tickets", len(desk.open_tickets()) + len(
+            br.Bridge(settings.factory_desk_dir).open_tickets()
+            if settings.factory_desk_dir else []))
         ctx.setdefault("simulated", getattr(desk.generator, "simulated", False))
         ctx.setdefault("generator_label", desk.generator_label)
         return templates.TemplateResponse(request, name, ctx)
@@ -211,12 +214,79 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
 
     # ----- Listen -----
 
+    factory = br.Bridge(settings.factory_desk_dir) if settings.factory_desk_dir else None
+
+    def factory_tickets() -> list:
+        return factory.open_tickets() if factory else []
+
     @app.get("/listen", response_class=HTMLResponse)
     def listen(request: Request):
         p, redirect = need_person(request)
         if redirect:
             return redirect
-        return page(request, "listen.html", tickets=desk.open_tickets(), jobs=desk.jobs())
+        return page(request, "listen.html", tickets=desk.open_tickets(), jobs=desk.jobs(),
+                    factory=factory_tickets(),
+                    factory_down=bool(factory and not factory.reachable()),
+                    factory_dir=str(settings.factory_desk_dir or ""))
+
+    @app.get("/listen/factory/{ftid}", response_class=HTMLResponse)
+    def factory_ticket(request: Request, ftid: str, error: str = ""):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        if not factory:
+            return RedirectResponse("/listen", 303)
+        try:
+            t = factory.load(ftid, check_audio=True)
+        except br.BridgeError:
+            return RedirectResponse("/listen", 303)
+        return page(request, "ticket_factory.html", t=t, error=error,
+                    answered=factory.answered(ftid), types=br.QUESTION_TYPES,
+                    tags=br.CHANGE_TAGS)
+
+    @app.post("/listen/factory/{ftid}")
+    async def factory_submit(request: Request, ftid: str):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        if not factory:
+            return RedirectResponse("/listen", 303)
+        form = await request.form()
+        try:
+            t = factory.load(ftid, check_audio=False)
+            answers = []
+            for q in t.data.get("questions", []):
+                qid, qtype = q["id"], q["type"]
+                if qtype == "tick_any":
+                    value = form.getlist(f"q_{qid}")
+                elif qtype == "tick_lines":
+                    value = [int(v) for v in form.getlist(f"q_{qid}")]
+                else:
+                    value = form.get(f"q_{qid}") or None
+                a = {"question": qid, "value": value, "note": form.get(f"note_{qid}", "")}
+                if value == "change":
+                    time_raw = (form.get(f"time_{qid}") or "").strip()
+                    a["change"] = {"tags": form.getlist(f"tags_{qid}"),
+                                   "text": form.get(f"text_{qid}", ""),
+                                   "time_s": float(time_raw) if time_raw else None}
+                answers.append(a)
+            path = factory.answer(ftid, p.name, p.role, answers)
+            desk.db.event(p.name, "factory ticket answered", None, ticket=ftid,
+                          answers_file=str(path))
+        except (br.BridgeError, ValueError) as e:
+            return RedirectResponse(f"/listen/factory/{ftid}?error=" + quote(str(e)), 303)
+        return RedirectResponse("/listen", 303)
+
+    @app.get("/audio/factory/{ftid}")
+    def factory_audio(ftid: str, f: str):
+        if not factory:
+            return Response(status_code=404)
+        try:
+            path = factory.audio_file(ftid, f)
+        except br.BridgeError as e:
+            return Response(str(e), status_code=409)
+        return FileResponse(path, media_type="audio/flac" if path.suffix == ".flac"
+                            else "audio/wav")
 
     @app.get("/listen/{tid}", response_class=HTMLResponse)
     def ticket(request: Request, tid: int, error: str = ""):
@@ -382,7 +452,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
 
     @app.get("/api/status")
     def status():
-        return JSONResponse({"open_tickets": len(desk.open_tickets()),
+        return JSONResponse({"open_tickets": len(desk.open_tickets()) + len(factory_tickets()),
                              "jobs": [{"id": j["id"], "kind": j["kind"], "status": j["status"]}
                                       for j in desk.jobs()]})
 

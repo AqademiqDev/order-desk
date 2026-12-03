@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% set nav = 'listen' %}
+{% block title %}{{ t.data.title or t.id }}{% endblock %}
+{% block body %}
+<div class="dim"><a href="/listen">Listen</a> · from the factory · {{ t.data.project or '' }}</div>
+<h1>{{ t.data.title or t.id }}</h1>
+{% if t.data.context %}<p class="dim">{{ t.data.context }}</p>{% endif %}
+{% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
+{% if answered %}<div class="notice">This ticket is already answered. The session reads the answers from the factory's desk folder.</div>{% endif %}
+{% if not t.ok %}
+<div class="notice bad"><strong>This ticket can't be shown.</strong> The session must write a new one.<ul>{% for e in t.errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+{% else %}
+{% macro player(rel) %}<audio controls preload="none" src="/audio/factory/{{ t.id }}?f={{ rel|urlencode }}"></audio>{% endmacro %}
+<form method="post" action="/listen/factory/{{ t.id }}">
+{% for q in t.data.questions %}
+<div class="card">
+  <div class="dim" style="font-size:12px">{{ loop.index }} · {{ types[q.type] }}</div>
+  <h2 style="margin:4px 0 8px">{{ q.text }}</h2>
+  {% if q.listen_at_s %}<p class="dim" style="font-size:13px;margin:0 0 6px">Listen at {% for m in q.listen_at_s %}{{ '%g'|format(m) }} s{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+  {% if q.audio %}{{ player(q.audio) }}{% endif %}
+
+  {% if q.type == 'keep_toss_change' %}
+    <div class="choice" style="margin-top:8px">
+      {% for v in ['keep', 'toss', 'change'] %}<label><input type="radio" name="q_{{ q.id }}" value="{{ v }}" {{ 'checked' if q.default == v }}> {{ v|capitalize }}</label>{% endfor %}
+    </div>
+    <details style="margin-top:6px"><summary class="dim">If Change: what should change</summary>
+      <div class="choice" style="flex-wrap:wrap;margin:6px 0">{% for tag in tags %}<label><input type="checkbox" name="tags_{{ q.id }}" value="{{ tag }}"> {{ tag }}</label>{% endfor %}</div>
+      <div class="row">
+        <div style="flex:3 1 300px"><label>What to change (kept word for word)</label><input type="text" name="text_{{ q.id }}" style="width:100%"></div>
+        <div style="flex:1 1 120px"><label>Time mark (s)</label><input type="number" step="any" min="0" name="time_{{ q.id }}" style="width:100px"></div>
+      </div>
+    </details>
+  {% elif q.type in ('pick_one', 'pick_level') %}
+    <table>
+    {% for o in q.options %}
+      <tr><td style="width:40px"><input type="radio" name="q_{{ q.id }}" value="{{ o.id }}" {{ 'checked' if q.default == o.id }}></td>
+        <td><strong>{{ o.label or o.id }}</strong>{% if o.note %}<div class="dim" style="font-size:12px">{{ o.note }}</div>{% endif %}</td>
+        <td>{% if o.audio %}{{ player(o.audio) }}{% endif %}</td></tr>
+    {% endfor %}
+    </table>
+  {% elif q.type == 'tick_any' %}
+    <table>
+    {% for o in q.options %}
+      <tr><td style="width:40px"><input type="checkbox" name="q_{{ q.id }}" value="{{ o.id }}" {{ 'checked' if q.default and o.id in q.default }}></td>
+        <td><strong>{{ o.label or o.id }}</strong>{% if o.note %}<div class="dim" style="font-size:12px">{{ o.note }}</div>{% endif %}</td>
+        <td>{% if o.audio %}{{ player(o.audio) }}{% endif %}</td></tr>
+    {% endfor %}
+    </table>
+  {% elif q.type == 'pass_fail' %}
+    <div class="choice" style="margin-top:8px">
+      <label><input type="radio" name="q_{{ q.id }}" value="pass" {{ 'checked' if q.default == 'pass' }}> Pass</label>
+      <label><input type="radio" name="q_{{ q.id }}" value="fail" {{ 'checked' if q.default == 'fail' }}> Fail (say why in the note)</label>
+    </div>
+  {% elif q.type == 'tick_lines' %}
+    <div style="margin-top:8px">
+    {% for line in q.lines %}
+      <label style="display:flex;gap:8px;color:var(--ink);font-size:15px;margin:4px 0"><input type="checkbox" name="q_{{ q.id }}" value="{{ loop.index0 }}"> {{ line }}</label>
+    {% endfor %}
+    </div>
+    <p class="dim" style="font-size:12px">A line left unticked needs a note saying why.</p>
+  {% endif %}
+  <label>Note (kept word for word)</label><input type="text" name="note_{{ q.id }}" style="width:100%">
+</div>
+{% endfor %}
+{% if not answered %}<p><button type="submit">Send the answers to the session</button></p>{% endif %}
+</form>
+{% endif %}
+{% endblock %}

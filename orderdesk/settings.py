@@ -45,6 +45,9 @@ class Settings:
     split_timeout_s: float = 7200.0
     # Disk guard: a split is refused when the data drive has less than this free.
     min_free_gb: float = 5.0
+    # The factory's listening desk folder: <workshop>/renders/_desk (step 2, stop 2). On the
+    # producer's laptop: \\wsl.localhost\Ubuntu\home\<user>\stem-factory-dev\renders\_desk
+    factory_desk_dir: Path | None = None
     # Stop 3: the paid Lyria generator. The key lives in a file outside the repo.
     gemini_key_file: Path | None = None
     gemini_timeout_s: float = 600.0
@@ -123,6 +126,7 @@ def from_dict(raw: dict, data_dir: Path, base: Path | None = None) -> Settings:
         splitter_outputs_dir=path_or_none("splitter_outputs_dir"),
         split_timeout_s=float(raw.get("split_timeout_s", 7200)),
         min_free_gb=float(raw.get("min_free_gb", 5.0)),
+        factory_desk_dir=path_or_none("factory_desk_dir"),
         gemini_key_file=path_or_none("gemini_key_file"),
         gemini_timeout_s=float(raw.get("gemini_timeout_s", 600)),
         lyria_backend=raw.get("lyria_backend", "gemini_api"),

@@ -12,8 +12,16 @@ port = 8765
 # "fake" makes synthetic test takes with no network (stop 1); "local" plays back our own
 # audio (stop 2); "lyria" makes real, paid takes (stop 3, see below).
 generator = "fake"
-# "fake" returns the fake generator's parts (stop 1); "demucs" is the real splitter (stop 2).
+# "fake" returns the fake generator's parts (stop 1); "demucs" runs Demucs here (1 shift);
+# "http" uses our Prism Stem Splitter over HTTP (10 shifts, the producer's laptop).
 splitter = "fake"
+# Our splitter (splitter = "http"): its address on this machine, and its outputs/ folder so a
+# job it forgot after a restart can be recovered from disk.
+splitter_url = "http://127.0.0.1:8000"
+# splitter_outputs_dir = "D:/path/to/prism-stem-splitter/outputs"
+split_timeout_s = 7200
+# A split is refused when the data drive has less than this free (GB).
+min_free_gb = 5
 
 # Length of a fake take in seconds.
 fake_take_s = 75

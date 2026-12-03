@@ -39,6 +39,12 @@ class Settings:
     demucs_model: str = "htdemucs_6s"
     demucs_shifts: int = 1
     demucs_timeout_s: float = 1800.0
+    # Our Prism Stem Splitter over HTTP (step 2, decision 4).
+    splitter_url: str = "http://127.0.0.1:8000"
+    splitter_outputs_dir: Path | None = None  # its outputs/ folder, to recover forgotten jobs
+    split_timeout_s: float = 7200.0
+    # Disk guard: a split is refused when the data drive has less than this free.
+    min_free_gb: float = 5.0
     # Stop 3: the paid Lyria generator. The key lives in a file outside the repo.
     gemini_key_file: Path | None = None
     gemini_timeout_s: float = 600.0
@@ -112,6 +118,10 @@ def from_dict(raw: dict, data_dir: Path, base: Path | None = None) -> Settings:
         demucs_model=raw.get("demucs_model", "htdemucs_6s"),
         demucs_shifts=int(raw.get("demucs_shifts", 1)),
         demucs_timeout_s=float(raw.get("demucs_timeout_s", 1800)),
+        splitter_url=raw.get("splitter_url", "http://127.0.0.1:8000"),
+        splitter_outputs_dir=path_or_none("splitter_outputs_dir"),
+        split_timeout_s=float(raw.get("split_timeout_s", 7200)),
+        min_free_gb=float(raw.get("min_free_gb", 5.0)),
         gemini_key_file=path_or_none("gemini_key_file"),
         gemini_timeout_s=float(raw.get("gemini_timeout_s", 600)),
         lyria_backend=raw.get("lyria_backend", "gemini_api"),

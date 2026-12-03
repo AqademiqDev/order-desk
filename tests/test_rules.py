@@ -31,7 +31,8 @@ def test_the_ledger_is_append_only():
 def test_no_network_code_outside_the_gemini_lane():
     net = [r"\bimport requests\b", r"\burllib\.request\b", r"\bhttp\.client\b", r"\bsmtplib\b",
            r"\bsocket\b", r"\bhttpx\b", r"from google import genai"]
-    allowed = {SRC / "lanes" / "lyria.py"}  # Arrives at stop 3.
+    # Lyria (the only outside call) and our own splitter, which must be on this machine.
+    allowed = {SRC / "lanes" / "lyria.py", SRC / "lanes" / "splitter_http.py"}
     hits = [(p.name, pat) for p, text in CODE.items() if p not in allowed for pat in net
             if re.search(pat, text)]
     assert not hits

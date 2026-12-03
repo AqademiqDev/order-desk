@@ -25,6 +25,7 @@ from .lanes.base import SUGGESTED_ROLE, Generator, Splitter
 from .lanes.demucs_splitter import DemucsSplitter
 from .lanes.fake import FakeGenerator, FakeSplitter
 from .lanes.local import LocalGenerator
+from .lanes.splitter_http import HttpSplitter
 from .lanes import lyria
 from .lanes.lyria import LyriaGenerator
 from .settings import REPO_ROOT, Person, Settings
@@ -121,7 +122,11 @@ class Desk:
                 shifts=self.s.demucs_shifts,
                 timeout_s=self.s.demucs_timeout_s,
             )
-        raise SystemExit(f"Unknown splitter {self.s.splitter!r}; use 'fake' or 'demucs'.")
+        if self.s.splitter == "http":
+            return HttpSplitter(self.s.splitter_url, outputs_dir=self.s.splitter_outputs_dir,
+                                timeout_s=self.s.split_timeout_s)
+        raise SystemExit(f"Unknown splitter {self.s.splitter!r}; use 'fake', 'demucs' or "
+                         "'http'.")
 
     @property
     def generator_label(self) -> str:
@@ -405,7 +410,25 @@ class Desk:
         tk = dict(self.db.one("SELECT * FROM takes WHERE id=?", take_id))
         take_path = self.abs(tk["path"])
         out_dir = self.s.order_dir(tk["order_id"]) / "splits" / take_path.stem
-        stems = self.splitter.split(take_path, out_dir)
+        self._disk_guard(tk["duration_s"])
+        if getattr(self.splitter, "resumable", False):
+            # Save the splitter's job id the moment it exists, so a crash or restart asks
+            # for the same job again instead of losing it.
+            saved = json.loads(tk.get("split_info_json") or "{}")
+
+            def on_submit(job_id: str) -> None:
+                self.db.run("UPDATE takes SET split_info_json=? WHERE id=?",
+                            json.dumps({"splitter": type(self.splitter).__name__,
+                                        "job_id": job_id, "state": "submitted"}), take_id)
+
+            def on_progress(p: float) -> None:
+                self.db.run("UPDATE jobs SET progress=? WHERE status='running' AND kind='split'"
+                            " AND payload_json=?", p, json.dumps({"take_id": take_id}))
+
+            stems = self.splitter.split(take_path, out_dir, job_id=saved.get("job_id"),
+                                        on_submit=on_submit, on_progress=on_progress)
+        else:
+            stems = self.splitter.split(take_path, out_dir)
         info = {"splitter": type(self.splitter).__name__,
                 **getattr(self.splitter, "last_info", {})}
         self.db.run("UPDATE takes SET split_info_json=? WHERE id=?", json.dumps(info), take_id)
@@ -419,6 +442,21 @@ class Desk:
                 int(level < cf.NEAR_SILENT_DBFS), SUGGESTED_ROLE.get(name),
             )
         self.open_ticket(tk["order_id"], "stem_pick", take_id)
+
+    def _disk_guard(self, take_seconds: float) -> None:
+        """Refuse a split when the data drive is short of space.
+
+        Six 32-bit float stereo stems at 44.1 kHz take about 2.1 MB per second of take, and
+        the splitter keeps its own copy, so a split needs about twice that.
+        """
+        need_gb = 2 * 6 * 44_100 * 2 * 4 * float(take_seconds or 0) / 1e9
+        free_gb = shutil.disk_usage(self.s.data_dir).free / 1e9
+        floor = max(self.s.min_free_gb, need_gb)
+        if free_gb < floor:
+            raise DeskError(
+                f"Only {free_gb:.1f} GB free on the data drive; a split needs at least "
+                f"{floor:.1f} GB (about {need_gb:.2f} GB for this take, and a "
+                f"{self.s.min_free_gb:g} GB floor). Free some space, then retry this step.")
 
     def pick_stems(self, person: Person, ticket_id: int, picks: dict[int, str | None]) -> None:
         """picks: split id -> role for ticked stems, None for stems left unticked."""

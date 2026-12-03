@@ -129,7 +129,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     created_at TEXT NOT NULL,
     started_at TEXT,
     finished_at TEXT,
-    not_before TEXT                     -- a retry waits until this time
+    not_before TEXT,                    -- a retry waits until this time
+    progress REAL                       -- 0 to 1, where a step reports it (splits)
 );
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
@@ -159,7 +160,8 @@ MIGRATIONS = [("takes", "split_info_json", "TEXT"), ("jobs", "not_before", "TEXT
               ("orders", "factory_project", "TEXT NOT NULL DEFAULT ''"),
               ("orders", "factory_zone", "TEXT NOT NULL DEFAULT ''"),
               ("orders", "factory_lengths_json", "TEXT NOT NULL DEFAULT '[]'"),
-              ("cards", "matches_factory", "INTEGER NOT NULL DEFAULT 0")]
+              ("cards", "matches_factory", "INTEGER NOT NULL DEFAULT 0"),
+              ("jobs", "progress", "REAL")]
 
 
 def now() -> str:

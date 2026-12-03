@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% set nav = 'orders' %}
+{% block title %}Engine check {{ c.id }}{% endblock %}
+{% block watch %}{{ '1' if c.status == 'queued' else '0' }}{% endblock %}
+{% block body %}
+<div class="dim"><a href="/orders/{{ o.id }}">{{ o.zone }}</a> · <a href="/orders/{{ o.id }}/engine-check">Engine checks</a></div>
+<h1>Engine check {{ c.id }}: {{ c.zone_name }}</h1>
+<div class="dim">Asked {{ c.asked_at[:16].replace('T', ' ') }} by {{ c.asked_by }} · <span class="mono" style="font-size:12px">{{ c.zone_dir }}</span></div>
+{% if c.status == 'queued' %}
+<div class="card">{% if job and job.status == 'running' %}The engine is checking the zone now.{% else %}Waiting for the machine: one heavy job at a time.{% endif %} This page updates when it is done.</div>
+{% elif c.status == 'refused' %}
+<div class="notice bad">{{ c.error }}</div>
+{% elif c.status == 'failed' %}
+<div class="notice bad">The check could not run: {{ c.error }}</div>
+{% else %}
+{% if open_ticket %}<div class="notice">The check mixes are waiting to be heard. <a href="/listen/{{ open_ticket }}">Open the Check mix ticket</a></div>{% endif %}
+{% include "_check_results.html" %}
+<h2>Check mixes</h2>
+<table>
+  <tr><th>Mix</th><th>Listen</th><th>Readings</th><th>By ear</th></tr>
+  {% for n, label in mix_names.items() %}
+  {% set m = c.result.engine.mixes[n] %}
+  <tr><td><strong>{{ label }}</strong></td>
+    <td><audio controls preload="none" src="/audio/check/{{ c.id }}/{{ n }}"></audio></td>
+    <td class="mono" style="font-size:12px">{{ m.seconds }} s<br>{{ m.lufs }} LUFS<br>peak {{ m.peak_dbfs }} dBFS</td>
+    <td>{% if c.mixes[n] %}<span class="pill">{{ c.mixes[n].verdict }}</span> <span class="dim">{{ c.mixes[n].by }}</span>{% if c.mixes[n].note %}<div style="font-size:13px">{{ c.mixes[n].note }}</div>{% endif %}{% else %}<span class="dim">not heard yet</span>{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

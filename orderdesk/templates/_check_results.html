@@ -1,0 +1,35 @@
+{# The engine's side of a check: shared by the check page and the Check mix ticket. #}
+{% set r = c.result %}
+{% set sc = r.stem_check %}
+<div class="notice {{ '' if sc.passed else 'bad' }}">
+  <strong>Readiness balance: {{ 'pass' if sc.passed else 'FAIL' }}.</strong>
+  {% if sc.passed %}On every pool combination, readiness 0 is no louder than neutral.{% endif %}
+  {% if sc.sentences %}<ul>{% for s in sc.sentences %}<li>{{ s }}</li>{% endfor %}</ul>{% endif %}
+</div>
+{% if r.calibration_sentences %}<div class="notice warn"><ul>{% for s in r.calibration_sentences %}<li>{{ s }}</li>{% endfor %}</ul></div>{% endif %}
+<details>
+  <summary>The numbers</summary>
+  <p class="dim" style="font-size:13px">Measured by <span class="mono">prism_sweep --stem-check</span>: stereo engine, glide off, settled 30 s then measured over 120 s. A pooled zone gets one row per pool slice (every role on its k-th stem) and a "worst" row.</p>
+  <table>
+    <tr><th>Slice</th><th>Neutral (LUFS)</th><th>Readiness 0 (LUFS)</th><th>Change (LU)</th><th>Readiness 1 (LUFS)</th><th>Change (LU)</th><th></th></tr>
+    {% for s in sc.slices %}
+    <tr class="mono"><td>{{ s.slice }}</td><td>{{ '%.2f'|format(s.neutral) }}</td><td>{{ '%.2f'|format(s.low) }}</td><td>{{ '%+.2f'|format(s.low_change) }}</td><td>{{ '%.2f'|format(s.high) }}</td><td>{{ '%+.2f'|format(s.high_change) }}</td><td>{{ 'pass' if s.passed else 'FAIL' }}</td></tr>
+    {% endfor %}
+  </table>
+  {% if sc.shares %}
+  <p class="dim" style="font-size:13px">Each layer's share of the neutral mix (an estimate from the engine's loudness table, not the verdict):</p>
+  <table>
+    <tr><th>Layer</th><th>Open at neutral</th><th>Under the whole mix (LU)</th></tr>
+    {% for x in sc.shares %}<tr><td>{{ x.role }}</td><td>{{ x.open }}</td><td class="mono">{{ '%.1f'|format(x.under_lu) if x.under_lu is not none else '-' }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% set cal = r.engine.calibration %}
+  <p class="dim" style="font-size:13px">Level calibration through the engine's C ABI ({{ 'mono' if r.engine.channels == 1 else 'stereo' }} playback, target {{ r.engine.profile.target_lufs }} LUFS): measured {{ '%.1f'|format(cal.measured_lufs) }} LUFS at neutral before its gain, gain {{ '%+.1f'|format(cal.gain_db) }} dB, loudest mood peak {{ '%.1f'|format(cal.peak_dbtp) }} dBTP{{ ', set by peaks' if cal.headroom_limited }}{{ ', clamped' if cal.clamped }}. Engine {{ r.engine.engine_version }}, {{ r.engine.sample_rate }} Hz. {{ r.engine_build }}</p>
+</details>
+<h2>Stems in the zone</h2>
+<table>
+  <tr><th>Role</th><th>Stem</th><th>Origin</th><th>Length</th></tr>
+  {% for m in c.members|sort(attribute='role') %}
+  <tr><td>{{ m.role }}</td><td>{{ m.label }}</td><td>{{ m.origin }}</td><td class="mono">{{ '%.3f'|format(m.samples / m.sample_rate) }} s</td></tr>
+  {% endfor %}
+</table>

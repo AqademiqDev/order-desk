@@ -7,6 +7,7 @@
 <div style="display:flex;align-items:center;justify-content:space-between">
   <h1>{{ o.zone }}</h1>
   <span><a class="button quiet" href="/orders/{{ o.id }}/sources">Recorded sounds</a>
+  <a class="button quiet" href="/orders/{{ o.id }}/engine-check">Engine check</a>
   {% if o.generative_on %}<a class="button" href="/orders/{{ o.id }}/gemini">Gemini takes</a>
   {% else %}<span class="pill">Generative audio off: the Gemini lane is closed</span>{% endif %}</span>
 </div>

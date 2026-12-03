@@ -52,6 +52,10 @@ class Settings:
     factory_workshop_dir: Path | None = None
     # Local sample libraries: name, path, licence, and the source text the ledger needs.
     libraries: list[dict] = field(default_factory=list)
+    # Engine checks (step 2, stop 4): the folder with the release prism_sweep and the engine
+    # library, outside the repo; and the folder the factory's deliveries are copied into.
+    engine_dir: Path = REPO_ROOT.parent / "engine"
+    factory_deliveries_dir: Path | None = None
     # Stop 3: the paid Lyria generator. The key lives in a file outside the repo.
     gemini_key_file: Path | None = None
     gemini_timeout_s: float = 600.0
@@ -138,6 +142,8 @@ def from_dict(raw: dict, data_dir: Path, base: Path | None = None) -> Settings:
                                         .is_absolute() else base / lib["terms_page"]).resolve())
                                    if lib.get("terms_page") else "")}
                    for lib in raw.get("libraries", [])],
+        engine_dir=path_or_none("engine_dir") or REPO_ROOT.parent / "engine",
+        factory_deliveries_dir=path_or_none("factory_deliveries_dir"),
         gemini_key_file=path_or_none("gemini_key_file"),
         gemini_timeout_s=float(raw.get("gemini_timeout_s", 600)),
         lyria_backend=raw.get("lyria_backend", "gemini_api"),

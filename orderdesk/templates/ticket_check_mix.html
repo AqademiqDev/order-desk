@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% set nav = 'listen' %}
+{% block title %}Check mix{% endblock %}
+{% block body %}
+<div class="dim"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a> · <a href="/checks/{{ check.id }}">Engine check {{ check.id }}</a></div>
+<h1>Check mix: {{ check.zone_name }}</h1>
+<p class="dim">The zone as the engine plays it, in mono as heard in the room. Each mix settled 25 s before this 30 s clip. Pass or fail each one by ear; say what is wrong with a fail.</p>
+{% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
+{% set c = check %}
+{% include "_check_results.html" %}
+<h2>Hear the mixes</h2>
+<form method="post" action="/listen/{{ t.id }}">
+<table>
+  <tr><th>Mix</th><th>Listen</th><th>Readings</th><th>Pass or fail</th></tr>
+  {% for n, label in mix_names.items() %}
+  {% set m = check.result.engine.mixes[n] %}
+  <tr><td><strong>{{ label }}</strong></td>
+    <td><audio controls preload="none" src="/audio/check/{{ check.id }}/{{ n }}"></audio></td>
+    <td class="mono" style="font-size:12px">{{ m.lufs }} LUFS<br>peak {{ m.peak_dbfs }} dBFS</td>
+    <td><div class="choice"><label><input type="radio" name="verdict_{{ n }}" value="pass"> Pass</label><label><input type="radio" name="verdict_{{ n }}" value="fail"> Fail</label></div>
+      <input type="text" name="note_{{ n }}" placeholder="If fail: what is wrong (sub booms, pulse too busy...)" style="width:100%;margin-top:4px"></td></tr>
+  {% endfor %}
+</table>
+<p><button type="submit">Submit</button></p>
+</form>
+{% endblock %}

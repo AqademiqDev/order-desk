@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% set nav = 'orders' %}
+{% block title %}Engine check{% endblock %}
+{% block body %}
+<div class="dim"><a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
+<h1>Engine check</h1>
+<p class="dim">Puts a factory zone and this order's accepted Gemini loops into the Prism engine, the way the package will: checks the readiness balance on every pool combination, reads the engine's level calibration, and renders four check mixes for you to hear. Read only: nothing in the delivery changes.</p>
+{% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
+{% if missing %}<div class="notice warn">{{ missing|join(' and ') }} not found in <span class="mono">{{ engine_dir }}</span>. Put the release build of prism-core there, or set <span class="mono">engine_dir</span> in the settings.</div>{% endif %}
+
+<form method="get" action="/orders/{{ o.id }}/engine-check" class="card">
+  <label>Factory zone</label>
+  {% if zones %}
+  <div style="display:flex;gap:8px">
+    <select name="zone" style="flex:1">
+      {% for z in zones %}<option value="{{ z }}" {{ 'selected' if z|string == zone }}>{{ z.parent.name }} / {{ z.name }}</option>{% endfor %}
+    </select>
+    <button class="quiet" type="submit">Show its stems</button>
+  </div>
+  {% else %}
+  <div style="display:flex;gap:8px">
+    <input type="text" name="zone" value="{{ zone }}" style="flex:1" placeholder="D:\prism_venues\...\Zone 1">
+    <button class="quiet" type="submit">Show its stems</button>
+  </div>
+  <div class="dim" style="font-size:12px;margin-top:4px">{% if deliveries %}No zone folders found under <span class="mono">{{ deliveries }}</span>.{% else %}Set <span class="mono">factory_deliveries_dir</span> in the settings to pick from a list; or type the zone folder.{% endif %}</div>
+  {% endif %}
+</form>
+
+{% if form %}
+<form method="post" action="/orders/{{ o.id }}/engine-check">
+<input type="hidden" name="zone" value="{{ zone }}">
+<h2>Factory stems</h2>
+<p class="dim" style="font-size:13px">Each stem's role comes from its name (pad to bed, foundation to sub, texture to air, pulse to pulse, movement to lead). Change it here. Accents have no role by default: a role plays one length, and the lead already holds the movement.</p>
+<table>
+  <tr><th>Stem</th><th>Length</th><th>Format</th><th>Role in the engine</th></tr>
+  {% for s in form.factory %}
+  <tr><td><strong>{{ s.name }}</strong><input type="hidden" name="fname_{{ loop.index }}" value="{{ s.name }}"></td>
+    <td class="mono">{{ '%.3f'|format(s.seconds) }} s</td>
+    <td class="mono" style="font-size:12px">{{ s.sample_rate }} Hz, {{ s.channels }} ch</td>
+    <td><select name="role_{{ loop.index }}"><option value="">not used</option>
+      {% for r in roles %}<option value="{{ r }}" {{ 'selected' if r == s.role }}>{{ r }}</option>{% endfor %}</select></td></tr>
+  {% endfor %}
+</table>
+<h2>Gemini loops of this order</h2>
+{% if not form.generative_on %}
+<p class="dim">Generative audio is off for this order: the zone is checked with factory stems only.</p>
+{% elif not form.loops %}
+<p class="dim">No accepted Gemini loops yet: the zone is checked with factory stems only.</p>
+{% else %}
+<p class="dim" style="font-size:13px">A loop can join its role only at the factory stem's exact length (decision 1). Ticked: the loops that match.</p>
+<table>
+  <tr><th>Use</th><th>Loop</th><th>Role</th><th>Length</th><th></th></tr>
+  {% for lp in form.loops %}
+  <tr><td><input type="checkbox" name="loop_{{ lp.id }}" {{ 'checked' if lp.matches }}></td>
+    <td><strong>Loop {{ lp.id }}</strong> <span class="dim">{{ lp.stem_name }}, take {{ lp.take_id }}</span>
+      <div><audio controls preload="none" src="/audio/loop/{{ lp.id }}"></audio></div></td>
+    <td>{{ lp.role }}</td>
+    <td class="mono">{{ '%.3f'|format(lp.seconds) }} s</td>
+    <td>{% if not lp.factory_seconds %}<span class="flag">no factory {{ lp.role }} in this zone</span>{% elif not lp.matches %}<span class="flag">the factory {{ lp.role }} is {{ '%.3f'|format(lp.factory_seconds) }} s</span>{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+<p><button type="submit" {{ 'disabled' if missing }}>Run the engine check</button> <span class="dim" style="font-size:13px">A heavy job: it waits for any split or conform that is running.</span></p>
+</form>
+{% endif %}
+
+{% if checks %}
+<h2>Checks for this order</h2>
+<table>
+  <tr><th>Check</th><th>Zone</th><th>Stems</th><th>Engine</th><th>By ear</th><th>Asked</th></tr>
+  {% for c in checks %}
+  <tr><td><a href="/checks/{{ c.id }}"><strong>Check {{ c.id }}</strong></a></td>
+    <td>{{ c.zone_name }}</td>
+    <td>{{ c.members|length }} <span class="dim">({{ c.members|selectattr('origin', 'equalto', 'gemini')|list|length }} Gemini)</span></td>
+    <td>{% if c.status == 'done' %}<span class="pill">{{ 'pass' if c.passed else 'FAIL' }}</span>{% else %}{{ c.status }}{% endif %}</td>
+    <td>{{ c.ear or ('waiting' if c.status == 'done' else '') }}</td>
+    <td class="dim">{{ c.asked_at[:16].replace('T', ' ') }} by {{ c.asked_by }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

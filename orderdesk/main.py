@@ -19,6 +19,7 @@ from fastapi.templating import Jinja2Templates
 from . import conform as cf
 from . import bridge as br
 from . import catalogue as cat
+from . import checks as ck
 from . import sources as src
 from .sourcing import library_index
 from . import changes, intake, ledger, prompts
@@ -315,6 +316,9 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
             ctx["sounds"] = [s for s in desk.sourcing.for_order(o["id"])
                              if s["status"] == "shortlisted"]
             ctx["reasons"] = desk.sourcing.rejected_reasons(o["id"])
+        elif t["kind"] == "check_mix":
+            ctx["check"] = desk.checks.get(t["ref_id"])
+            ctx["mix_names"] = ck.MIXES
         elif t["kind"] == "stem_pick":
             splits = [dict(r) for r in desk.db.all(
                 "SELECT * FROM splits WHERE take_id=? ORDER BY id", t["ref_id"])]
@@ -388,6 +392,10 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
                              for k, v in form.items() if k.startswith("sound_")}
                 desk.sourcing.decide(p, tid, decisions, form.get("none_reason", ""))
                 return RedirectResponse(f"/orders/{t['order_id']}/sources", 303)
+            elif t["kind"] == "check_mix":
+                desk.checks.decide(p, tid, {n: (form.get(f"verdict_{n}", ""),
+                                                form.get(f"note_{n}", "")) for n in ck.MIXES})
+                return RedirectResponse(f"/checks/{t['ref_id']}", 303)
             elif t["kind"] == "stem_pick":
                 ids = [int(k[6:]) for k in form.keys() if k.startswith("split_")]
                 picks = {i: ((form.get(f"role_{i}") or "") if form.get(f"use_{i}") else None)
@@ -412,7 +420,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
                 if notes:
                     return RedirectResponse(f"/orders/{t['order_id']}/gemini?note="
                                             + quote(" ".join(notes)), 303)
-        except (DeskError, src.SourceError) as e:
+        except (DeskError, src.SourceError, ck.CheckError) as e:
             return RedirectResponse(f"/listen/{tid}?error=" + quote(str(e)), 303)
         return RedirectResponse("/listen", 303)
 
@@ -519,6 +527,68 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         # Browsers don't play AIFF: decode it to WAV, losslessly, for listening only.
         x, sr = cf.load(path)
         return Response(cf.to_wav_bytes(x, sr), media_type="audio/wav")
+
+    # ----- Engine checks (step 2, stop 4) -----
+
+    @app.get("/orders/{oid}/engine-check", response_class=HTMLResponse)
+    def engine_check_page(request: Request, oid: int, zone: str = "", error: str = ""):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        form = None
+        zone_dir = Path(zone) if zone else None
+        if zone_dir is not None:
+            if zone_dir.is_dir():
+                form = desk.checks.form(oid, zone_dir)
+            elif not error:
+                error = f"{zone} is not a folder."
+        return page(request, "engine_check.html", o=desk.order(oid), zones=desk.checks.zones(),
+                    zone=zone, form=form, error=error, checks=desk.checks.for_order(oid),
+                    missing=desk.checks.engine_missing(), engine_dir=str(settings.engine_dir),
+                    deliveries=str(settings.factory_deliveries_dir or ""))
+
+    @app.post("/orders/{oid}/engine-check")
+    async def engine_check_ask(request: Request, oid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        form = await request.form()
+        zone = form.get("zone", "")
+        roles = {form[k]: (form.get("role_" + k[6:]) or None)
+                 for k in form.keys() if k.startswith("fname_")}
+        gemini = {int(k[5:]): True for k in form.keys() if k.startswith("loop_")}
+        try:
+            cid = desk.checks.ask(p, oid, Path(zone), roles, gemini)
+        except (ck.CheckError, DeskError) as e:
+            return RedirectResponse(f"/orders/{oid}/engine-check?zone={quote(zone)}&error="
+                                    + quote(str(e)), 303)
+        return RedirectResponse(f"/checks/{cid}", 303)
+
+    @app.get("/checks/{cid}", response_class=HTMLResponse)
+    def check_page(request: Request, cid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        try:
+            c = desk.checks.get(cid)
+        except ck.CheckError:
+            return RedirectResponse("/orders", 303)
+        t = desk.db.one("SELECT id FROM tickets WHERE kind='check_mix' AND ref_id=? AND"
+                        " status='open'", cid)
+        return page(request, "check.html", c=c, o=desk.order(c["order_id"]), mix_names=ck.MIXES,
+                    open_ticket=t["id"] if t else None,
+                    job=next((j for j in desk.jobs() if j["kind"] == "engine_check" and
+                              json.loads(j["payload_json"]).get("check_id") == cid), None))
+
+    @app.get("/audio/check/{cid}/{name}")
+    def audio_check(cid: int, name: str):
+        try:
+            path = desk.checks.mix_file(cid, name)
+        except ck.CheckError:
+            path = None
+        if path is None or not path.exists():
+            return Response(status_code=404)
+        return FileResponse(path, media_type="audio/wav")
 
     @app.get("/catalogue", response_class=HTMLResponse)
     def catalogue_page(request: Request, q: str = "", status: str = ""):

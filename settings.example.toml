@@ -30,6 +30,14 @@ min_free_gb = 5
 # The workshop itself, read only, for the catalogue of approved instruments.
 # factory_workshop_dir = "//wsl.localhost/Ubuntu/home/<user>/stem-factory-dev"
 
+# --- Step 2: engine checks ---
+# The folder with the release build of prism-core: prism_sweep.exe and prism_core.dll (see
+# README). Defaults to engine/ beside the app folder, outside the repo.
+# engine_dir = "D:/prism-engine/order-desk/engine"
+# The folder the factory's deliveries are copied into. Its "Zone ..." folders are offered on
+# the Engine check page. Read only: nothing in a delivery is changed.
+# factory_deliveries_dir = "D:/prism_venues"
+
 # Length of a fake take in seconds.
 fake_take_s = 75
 

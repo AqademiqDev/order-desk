@@ -85,6 +85,29 @@ did come back is kept on disk and named in the order's log, and its cost still c
 the caps. A request interrupted by the app stopping is marked failed and never sent again,
 because it may already have been charged.
 
+## The engine build (step 2, stop 4)
+
+Engine checks run the Prism engine itself, as two release-build files from prism-core in
+`engine_dir` (default `engine/` beside this folder, outside the repo):
+
+- `prism_sweep.exe`, which runs the readiness balance check (`--stem-check`);
+- `prism_core.dll`, the engine library, loaded through its public C header only, in a
+  separate process (`orderdesk/engine_runner.py`), for the level calibration and the four
+  check mixes.
+
+Build them from `prism-core` with the Visual Studio x64 tools and Ninja:
+
+```powershell
+cmake --preset release
+cmake --build --preset release --target prism_sweep
+cmake -S . -B build/release-shared -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPRISM_BUILD_SHARED=ON -DBUILD_TESTING=OFF
+cmake --build build/release-shared --target prism_core_shared
+```
+
+Then copy `build/release/tools/prism_sweep.exe` and `build/release-shared/core/prism_core.dll`
+into `engine_dir`, with a `VERSION.txt` naming the prism-core commit. The check page shows that
+line with every result. Tests that need the engine are skipped without it.
+
 ## Test it
 
 ```powershell
@@ -100,6 +123,7 @@ because it may already have been charged.
 | `orderdesk/conform.py` | Turns a stem into a loop: resampled to 48 kHz, cut at the best-matching stretch, given an equal-power join at exactly the role's length, levelled to the role target with peaks at or below −1 dBTP, saved as 24-bit WAV, and measured. |
 | `orderdesk/desk.py` | Runs orders, the lane's steps, tickets, the ledger and the job queue (one heavy job at a time). |
 | `orderdesk/lanes/` | The generator and splitter interfaces: the fake ones (stop 1), the stand-in generator (`local.py`), the Demucs splitter (`demucs_splitter.py`, which calls `demucs_runner.py` in the Demucs environment), and the Lyria generator (`lyria.py`, the only module that talks to the network). |
+| `orderdesk/engine.py`, `checks.py`, `engine_runner.py` | Engine checks: the zone's rules in plain words, the trial `scenes.json`, `prism_sweep --stem-check`, the calibration and check mixes through the engine's C ABI, and the Check mix ticket. |
 | `orderdesk/main.py`, `templates/` | The four screens: Orders, Gemini, Listen and Library. |
 | `tests/` | The pytest suite, including `test_rules.py`, which checks the code never deletes files, keeps the ledger append-only, and makes no network calls outside the Gemini lane. |
 

@@ -121,6 +121,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
                     target_lufs=_num(form.get(f"{role}_lufs"), None),
                     instruments=form.get(f"{role}_instruments", ""),
                     notes=form.get(f"{role}_notes", ""),
+                    matches_factory=bool(form.get(f"{role}_factory")),
                 ))
         order = intake.OrderIn(
             zone=form.get("zone", ""),
@@ -134,6 +135,16 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
             client_name=form.get("client_name", ""),
             venue_name=form.get("venue_name", ""),
             notes=form.get("notes", ""),
+            channels=int(_num(form.get("channels"), 1)),
+            highpass_hz=(None if not form.get("highpass_on")
+                         else _num(form.get("highpass_hz"), intake.HOUSE_HIGHPASS_HZ)),
+            highpass_slope_db_oct=int(_num(form.get("highpass_slope"), 12)),
+            pocket=({"freq_hz": _num(form.get("pocket_hz"), 2500.0),
+                     "gain_db": _num(form.get("pocket_db"), -3.0),
+                     "q": _num(form.get("pocket_q"), 0.7)} if form.get("pocket_on") else None),
+            factory_project=form.get("factory_project", ""),
+            factory_zone=form.get("factory_zone", ""),
+            factory_lengths=_numbers(form.get("factory_lengths", "")),
         )
         oid, result = desk.create_order(p, order)
         if oid is None:
@@ -147,6 +158,8 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         if redirect:
             return redirect
         o = desk.order(oid)
+        o["pocket"] = json.loads(o["pocket_json"]) if o.get("pocket_json") else None
+        o["factory_lengths"] = json.loads(o.get("factory_lengths_json") or "[]")
         cards = desk.cards(oid)
         accepted = desk.accepted_loops(oid)
         for c in cards:
@@ -314,6 +327,17 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
                                       for j in desk.jobs()]})
 
     return app
+
+
+def _numbers(text: str) -> list[float]:
+    """'29, 23 19' -> [29.0, 23.0, 19.0]; anything that isn't a number is skipped."""
+    out = []
+    for part in text.replace(",", " ").split():
+        try:
+            out.append(float(part))
+        except ValueError:
+            pass
+    return out
 
 
 def _num(v, default):

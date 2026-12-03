@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import pyloudnorm
 import soundfile as sf
-from scipy.signal import resample_poly
+from scipy.signal import butter, resample_poly, sosfilt
 
 SAMPLE_RATE = 48_000
 TRUE_PEAK_CEILING_DBTP = -1.0
@@ -47,6 +47,34 @@ class ConformError(Exception):
     pass
 
 
+# The tone shelf the Change tags move (brighter, darker, warmer, too noisy).
+SHELF_HZ = 4000.0
+
+
+@dataclass
+class ConformSettings:
+    """Everything conform may be told, from the order and from Change rounds.
+
+    House format (handover, 3 Dec 2026): mono for venue stems unless the order says stereo,
+    high-pass at 90 Hz 12 dB/oct unless the order says otherwise, optional speech pocket.
+    """
+    target_lufs: float
+    channels: int = 1  # 1 or 2. The sub is always folded to one channel.
+    highpass_hz: float | None = 90.0
+    highpass_slope_db_oct: int = 12  # 12 (2nd order) or 24 (4th order)
+    pocket: dict | None = None  # {"freq_hz": 2500, "gain_db": -3, "q": 0.7}
+    shelf_db: float = 0.0  # high shelf at SHELF_HZ; 0 = off
+    fade_s: float = JOIN_FADE_S
+    avoid_source_s: list[float] = field(default_factory=list)  # never loop across these
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+    @staticmethod
+    def from_dict(d: dict) -> "ConformSettings":
+        return ConformSettings(**d)
+
+
 @dataclass
 class Readings:
     lufs: float
@@ -73,6 +101,12 @@ class Processing:
     gain_db: float
     target_lufs: float
     peak_limited: bool
+    channels: int = 2
+    highpass_hz: float | None = None
+    highpass_slope_db_oct: int | None = None
+    pocket: dict | None = None
+    shelf_db: float = 0.0
+    avoid_source_s: list = field(default_factory=list)
 
 
 @dataclass
@@ -185,7 +219,8 @@ def _join_mismatch(mono: np.ndarray, start: int, length: int, fade: int) -> floa
     return float(np.sum(np.abs(sa - sb) * w) / np.sum(w))
 
 
-def find_loop_start(x: np.ndarray, length: int, fade: int) -> tuple[int, float]:
+def find_loop_start(x: np.ndarray, length: int, fade: int,
+                    avoid: list[int] | None = None) -> tuple[int, float]:
     mono = np.mean(x, axis=1)
     n = len(mono)
     need = length + fade
@@ -202,14 +237,21 @@ def find_loop_start(x: np.ndarray, length: int, fade: int) -> tuple[int, float]:
     typical = rms_dbfs(mono[:, None])
     energy = np.concatenate([[0.0], np.cumsum(np.square(mono))])  # Running sum for levels.
     best: tuple[float, int, float] | None = None
+    avoid = avoid or []
     for s in range(lo, hi + 1, hop):
+        # A Change round's time mark: never loop across that moment of the source.
+        if any(s <= a < s + length + fade for a in avoid):
+            continue
         mismatch = _join_mismatch(mono, s, length, fade)
         level = 10.0 * np.log10(max((energy[s + length] - energy[s]) / length, 1e-24))
         penalty = max(0.0, (typical - level) - QUIET_PENALTY_DB)
         score = mismatch + penalty
         if best is None or score < best[0]:
             best = (score, s, mismatch)
-    assert best is not None
+    if best is None:
+        raise ConformError(
+            "No stretch of the stem avoids the marked moments at this length; try another "
+            "source or clear the time mark.")
     return best[1], best[2]
 
 
@@ -226,6 +268,60 @@ def make_loop(x: np.ndarray, start: int, length: int, fade: int) -> np.ndarray:
     fade_out = np.cos(0.5 * np.pi * t)[:, None]
     loop[:fade] = loop[:fade] * fade_in + tail * fade_out
     return loop
+
+
+def _peaking_sos(freq_hz: float, gain_db: float, q: float, sr: int = SAMPLE_RATE) -> np.ndarray:
+    """A peaking EQ band (RBJ cookbook) as one second-order section."""
+    a = 10 ** (gain_db / 40.0)
+    w0 = 2 * np.pi * freq_hz / sr
+    alpha = np.sin(w0) / (2 * q)
+    b = [1 + alpha * a, -2 * np.cos(w0), 1 - alpha * a]
+    den = [1 + alpha / a, -2 * np.cos(w0), 1 - alpha / a]
+    return np.array([[b[0] / den[0], b[1] / den[0], b[2] / den[0], 1.0, den[1] / den[0],
+                      den[2] / den[0]]])
+
+
+def _high_shelf_sos(freq_hz: float, gain_db: float, sr: int = SAMPLE_RATE) -> np.ndarray:
+    """A high shelf (RBJ cookbook, slope 1) as one second-order section."""
+    a = 10 ** (gain_db / 40.0)
+    w0 = 2 * np.pi * freq_hz / sr
+    alpha = np.sin(w0) / 2 * np.sqrt(2)
+    cw = np.cos(w0)
+    sa = 2 * np.sqrt(a) * alpha
+    b0 = a * ((a + 1) + (a - 1) * cw + sa)
+    b1 = -2 * a * ((a - 1) + (a + 1) * cw)
+    b2 = a * ((a + 1) + (a - 1) * cw - sa)
+    a0 = (a + 1) - (a - 1) * cw + sa
+    a1 = 2 * ((a - 1) - (a + 1) * cw)
+    a2 = (a + 1) - (a - 1) * cw - sa
+    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]])
+
+
+def filter_round_the_loop(loop: np.ndarray, sos: np.ndarray, laps: int = 3) -> np.ndarray:
+    """Filter a loop as it will play: round and round.
+
+    The loop is run through the filter several laps in a row and the last lap is kept, so the
+    filter has settled and its start is never heard at the join. The last sample still flows
+    into the first, because both come from one continuous run.
+    """
+    if sos.size == 0:
+        return loop
+    y = sosfilt(sos, np.concatenate([loop] * laps, axis=0), axis=0)
+    return y[-len(loop):]
+
+
+def eq_sos(s: "ConformSettings") -> np.ndarray:
+    parts = []
+    if s.highpass_hz:
+        order = 4 if s.highpass_slope_db_oct >= 24 else 2
+        parts.append(butter(order, s.highpass_hz, btype="highpass", fs=SAMPLE_RATE,
+                            output="sos"))
+    if s.pocket:
+        parts.append(_peaking_sos(float(s.pocket["freq_hz"]), float(s.pocket["gain_db"]),
+                                  float(s.pocket.get("q", 0.7))))
+    if s.shelf_db:
+        parts.append(_high_shelf_sos(SHELF_HZ, float(s.shelf_db)))
+    return np.concatenate(parts) if parts else np.zeros((0, 6))
 
 
 def seam_step_ratio(loop: np.ndarray) -> float:
@@ -294,22 +390,38 @@ def conform(
     *,
     role: str,
     length_samples: int,
-    target_lufs: float,
+    target_lufs: float | None = None,
+    settings: ConformSettings | None = None,
 ) -> ConformResult:
+    """Turn a stem into a loop. Pass `settings` (or just `target_lufs`, with the house
+    defaults: mono, 90 Hz high-pass)."""
+    if settings is None:
+        if target_lufs is None:
+            raise ValueError("conform needs settings or a target_lufs")
+        settings = ConformSettings(target_lufs=target_lufs)
+    target_lufs = settings.target_lufs
     if x.ndim != 2 or x.shape[0] == 0:
         raise ConformError("The stem has no audio.")
     y = resample(x, sr)
     if y.shape[1] > 2:
         y = y[:, :2]
-    fade = min(int(JOIN_FADE_S * SAMPLE_RATE), length_samples // 4)
-    start, mismatch = find_loop_start(y, length_samples, fade)
+    fade = min(int(settings.fade_s * SAMPLE_RATE), length_samples // 4)
+    avoid = [int(a * SAMPLE_RATE) for a in settings.avoid_source_s]
+    start, mismatch = find_loop_start(y, length_samples, fade, avoid)
     loop = make_loop(y, start, length_samples, fade)
 
+    # Mono loss is read on the stereo loop before any fold, so a mono file still shows what
+    # folding cost.
+    source_mono_loss = mono_loss_db(loop)
     folded = False
-    if role == "sub" and loop.shape[1] > 1:
-        # The sub stays centred (house format): fold to one channel.
+    channels = 1 if role == "sub" else settings.channels
+    if channels == 1 and loop.shape[1] > 1:
+        # Mono by averaging (house format; the sub always stays centred).
         loop = np.mean(loop, axis=1, keepdims=True)
         folded = True
+
+    # Tone before level, as in the factory: high-pass, pocket, shelf, round the loop.
+    loop = filter_round_the_loop(loop, eq_sos(settings))
 
     measured = lufs(loop)
     if measured <= -70.0:
@@ -330,7 +442,7 @@ def conform(
         lufs=round(out_lufs, 2),
         true_peak_dbtp=round(out_tp, 2),
         plr_db=round(out_tp - out_lufs, 2),
-        mono_loss_db=None if (m := mono_loss_db(loop)) is None else round(m, 2),
+        mono_loss_db=None if source_mono_loss is None else round(source_mono_loss, 2),
         silence_frac=round(silence_frac(loop), 3),
         rhythmic=rate >= RHYTHMIC_ATTACKS_PER_S,
         attacks_per_s=round(rate, 2),
@@ -355,8 +467,8 @@ def conform(
         )
     if readings.mono_loss_db is not None and readings.mono_loss_db < MONO_LOSS_FLAG_DB:
         readings.flags.append(
-            f"Loses {-readings.mono_loss_db:.1f} dB folded to mono; venue playback is mono "
-            "by default."
+            f"Loses {-readings.mono_loss_db:.1f} dB folded to mono"
+            + ("; this loop was folded." if folded else "; venue playback is mono by default.")
         )
     if readings.silence_frac > 0.2:
         readings.flags.append(f"{readings.silence_frac:.0%} of the loop is near silent.")
@@ -371,6 +483,12 @@ def conform(
         gain_db=round(gain_db, 2),
         target_lufs=target_lufs,
         peak_limited=limited,
+        channels=loop.shape[1],
+        highpass_hz=settings.highpass_hz,
+        highpass_slope_db_oct=settings.highpass_slope_db_oct if settings.highpass_hz else None,
+        pocket=settings.pocket,
+        shelf_db=settings.shelf_db,
+        avoid_source_s=list(settings.avoid_source_s),
     )
     return ConformResult(loop, readings, processing)
 

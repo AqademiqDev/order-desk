@@ -381,3 +381,23 @@ def test_a_wrong_ledger_row_is_corrected_by_a_later_row(desk, order_id, settings
         page = client.get("/library").text
         assert "Ledger correction" in page and "Accepted by a tester, not the producer." in page
         assert page.count("Ledger correction") == 1
+
+
+def test_loops_follow_the_orders_house_format(desk, order_id):
+    review, _ = run_to_review(desk, order_id)
+    for lp in desk.loops_for_take(review["ref_id"]):
+        p = lp["processing"]
+        assert (p["channels"], p["highpass_hz"], p["highpass_slope_db_oct"]) == (1, 90.0, 12)
+        assert lp["channels"] == 1
+    desk.review_loops(PRODUCER, review["id"],
+                      {lp["id"]: False for lp in desk.loops_for_take(review["ref_id"])})
+    stereo, _ = desk.create_order(PRODUCER, lobby_order(zone="Stereo room", channels=2,
+                                                        highpass_hz=None,
+                                                        pocket={"freq_hz": 2500,
+                                                                "gain_db": -3, "q": 0.7}))
+    review, _ = run_to_review(desk, stereo)
+    by_role = {lp["role"]: lp for lp in desk.loops_for_take(review["ref_id"])}
+    assert by_role["bed"]["channels"] == 2 and by_role["air"]["channels"] == 2
+    assert by_role["sub"]["channels"] == 1  # The sub stays centred.
+    assert by_role["bed"]["processing"]["highpass_hz"] is None
+    assert by_role["bed"]["processing"]["pocket"] == {"freq_hz": 2500, "gain_db": -3, "q": 0.7}

@@ -23,13 +23,17 @@ def drifting():
 def test_output_is_exact_length_at_48k_and_24_bit(parts, tmp_path):
     r = cf.conform(parts["piano"], FAKE_RATE, role="bed", length_samples=13 * SR,
                    target_lufs=-20)
-    assert r.audio.shape == (13 * SR, 2)
+    # House format: mono unless the order says stereo.
+    assert r.audio.shape == (13 * SR, 1) and r.processing.folded_to_mono
     assert r.processing.resampled and r.processing.source_rate == FAKE_RATE
     path = tmp_path / "loop.wav"
     cf.write_wav(path, r.audio)
     info = sf.info(str(path))
     assert (info.samplerate, info.subtype, info.frames, info.channels) == (SR, "PCM_24",
-                                                                          13 * SR, 2)
+                                                                          13 * SR, 1)
+    stereo = cf.conform(parts["piano"], FAKE_RATE, role="bed", length_samples=13 * SR,
+                        settings=cf.ConformSettings(target_lufs=-20, channels=2))
+    assert stereo.audio.shape == (13 * SR, 2) and not stereo.processing.folded_to_mono
 
 
 @pytest.mark.parametrize("stem,role", [("piano", "bed"), ("bass", "sub"), ("other", "air")])
@@ -91,7 +95,12 @@ def test_the_sub_is_folded_to_mono(parts):
                    target_lufs=-24)
     assert r.audio.shape == (11 * SR, 1)
     assert r.processing.folded_to_mono
-    assert r.readings.mono_loss_db is None
+    # Read before the fold: identical channels lose nothing.
+    assert r.readings.mono_loss_db == 0.0
+    # Even when the order asks for stereo, the sub stays centred.
+    s = cf.conform(parts["bass"], FAKE_RATE, role="sub", length_samples=11 * SR,
+                   settings=cf.ConformSettings(target_lufs=-24, channels=2))
+    assert s.audio.shape == (11 * SR, 1)
 
 
 def test_sustained_stems_are_not_rhythmic(parts):
@@ -130,7 +139,7 @@ def test_a_big_boost_is_flagged_as_likely_noise(parts):
     assert any("boosted noise" in f for f in r.readings.flags)
     # A stem that needs little gain is not flagged.
     r = cf.conform(parts["piano"], FAKE_RATE, role="bed", length_samples=13 * SR,
-                   target_lufs=-20)
+                   target_lufs=-24)
     assert r.processing.gain_db < cf.BOOST_FLAG_DB
     assert not any("boosted noise" in f for f in r.readings.flags)
 
@@ -165,3 +174,95 @@ def test_join_preview_and_tiling(parts):
     assert np.array_equal(j[: 4 * SR], r.audio[-4 * SR :])
     assert np.array_equal(j[4 * SR :], r.audio[: 4 * SR])
     assert cf.tiled(r.audio, 3).shape[0] == 39 * SR
+
+
+
+def tone(freqs, seconds=20.0, sr=SR, level=0.1):
+    t_ = np.arange(int(seconds * sr)) / sr
+    x = sum(np.sin(2 * np.pi * f * t_) for f in freqs) * level
+    return np.stack([x, x], axis=1)
+
+
+def band_level(x, f, sr=SR):
+    """Level of a tone at f in a loop, through a Hann window (dB, relative)."""
+    m = np.mean(x, axis=1)
+    spec = np.abs(np.fft.rfft(m * np.hanning(len(m))))
+    k = int(round(f * len(m) / sr))
+    return 20 * np.log10(spec[k - 2:k + 3].max() + 1e-12)
+
+
+def test_the_house_high_pass_cuts_below_90_hz():
+    src = tone([40.0, 1000.0])
+    flat = cf.conform(src, SR, role="bed", length_samples=7 * SR,
+                      settings=cf.ConformSettings(target_lufs=-20, highpass_hz=None))
+    cut = cf.conform(src, SR, role="bed", length_samples=7 * SR,
+                     settings=cf.ConformSettings(target_lufs=-20))
+    # 40 Hz falls a good deal relative to 1 kHz (12 dB/oct, more than an octave below 90 Hz).
+    drop = (band_level(flat.audio, 40) - band_level(flat.audio, 1000)) - \
+        (band_level(cut.audio, 40) - band_level(cut.audio, 1000))
+    assert drop > 12, drop
+    assert cut.processing.highpass_hz == 90.0 and flat.processing.highpass_hz is None
+
+
+def test_a_steeper_high_pass_cuts_more():
+    src = tone([45.0, 1000.0])
+    a = cf.conform(src, SR, role="bed", length_samples=7 * SR,
+                   settings=cf.ConformSettings(target_lufs=-20, highpass_slope_db_oct=12))
+    b = cf.conform(src, SR, role="bed", length_samples=7 * SR,
+                   settings=cf.ConformSettings(target_lufs=-20, highpass_slope_db_oct=24))
+    rel = lambda r: band_level(r.audio, 45) - band_level(r.audio, 1000)  # noqa: E731
+    assert rel(b) < rel(a) - 6
+
+
+def test_the_speech_pocket_dips_2500_hz():
+    src = tone([500.0, 2500.0])
+    base = cf.conform(src, SR, role="bed", length_samples=7 * SR,
+                      settings=cf.ConformSettings(target_lufs=-20))
+    pocket = cf.conform(src, SR, role="bed", length_samples=7 * SR,
+                        settings=cf.ConformSettings(
+                            target_lufs=-20,
+                            pocket={"freq_hz": 2500, "gain_db": -3, "q": 0.7}))
+    rel = lambda r: band_level(r.audio, 2500) - band_level(r.audio, 500)  # noqa: E731
+    assert abs((rel(pocket) - rel(base)) - (-3.0)) < 0.5
+
+
+def test_the_tone_shelf_moves_the_top():
+    src = tone([300.0, 10000.0])
+    base = cf.conform(src, SR, role="bed", length_samples=7 * SR,
+                      settings=cf.ConformSettings(target_lufs=-20))
+    dark = cf.conform(src, SR, role="bed", length_samples=7 * SR,
+                      settings=cf.ConformSettings(target_lufs=-20, shelf_db=-3))
+    rel = lambda r: band_level(r.audio, 10000) - band_level(r.audio, 300)  # noqa: E731
+    assert abs((rel(dark) - rel(base)) - (-3.0)) < 0.6
+
+
+def test_filters_run_round_the_loop_so_the_join_has_no_step(parts):
+    s = cf.ConformSettings(target_lufs=-22, pocket={"freq_hz": 2500, "gain_db": -3, "q": 0.7},
+                           shelf_db=-2)
+    for stem, role in [("piano", "bed"), ("bass", "sub"), ("other", "air")]:
+        r = cf.conform(parts[stem], FAKE_RATE, role=role, length_samples=11 * SR, settings=s)
+        assert r.readings.seam_step_ratio <= 1.0, stem
+        flux, seam = _flux_around_join(r.audio)
+        assert seam <= np.max(flux), stem
+
+
+def test_filtering_once_from_silence_would_have_stepped():
+    """The round-the-loop filter has teeth: a high-pass run once from silence over a loop
+    rings at its start, so its last sample doesn't flow into its first."""
+    loop = tone([60.0], seconds=7)
+    sos = cf.eq_sos(cf.ConformSettings(target_lufs=-20))
+    once = cf.sosfilt(sos, loop, axis=0)
+    rounded = cf.filter_round_the_loop(loop, sos)
+    assert cf.seam_step_ratio(once) > 1.0
+    assert cf.seam_step_ratio(rounded) <= 1.0
+
+
+def test_a_time_mark_keeps_that_moment_out_of_the_loop(parts):
+    first = cf.conform(parts["piano"], FAKE_RATE, role="bed", length_samples=7 * SR,
+                       target_lufs=-22)
+    mark = first.processing.start_s + 3.0  # A moment inside the first loop.
+    again = cf.conform(parts["piano"], FAKE_RATE, role="bed", length_samples=7 * SR,
+                       settings=cf.ConformSettings(target_lufs=-22, avoid_source_s=[mark]))
+    s = again.processing.start_s
+    assert not (s <= mark < s + 7 + 0.5)
+    assert again.processing.avoid_source_s == [mark]

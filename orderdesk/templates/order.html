@@ -11,12 +11,18 @@
 </div>
 <div class="card">
   <div class="row">
-    <div><label>Key</label>{{ o.musical_key or '—' }}</div>
-    <div><label>Tempo</label>{{ ('%g BPM'|format(o.tempo_bpm)) if o.tempo_bpm else '—' }}</div>
+    <div><label>Key</label>{{ o.musical_key or 'not set' }}</div>
+    <div><label>Tempo</label>{{ ('%g BPM'|format(o.tempo_bpm)) if o.tempo_bpm else 'not set' }}</div>
     <div><label>Target</label>{{ o.target }}</div>
     <div><label>Spent</label><span class="mono">USD {{ '%.2f'|format(spent) }}</span></div>
   </div>
   {% if o.vibe %}<label>Vibe</label>{{ o.vibe }}{% endif %}
+  <div class="row">
+    <div><label>Channels</label>{{ 'mono' if o.channels == 1 else 'stereo' }}</div>
+    <div><label>High-pass</label>{{ ('%g Hz, %d dB/oct'|format(o.highpass_hz, o.highpass_slope)) if o.highpass_hz else 'off' }}</div>
+    <div><label>Speech pocket</label>{{ ('%g Hz, %g dB, Q %g'|format(o.pocket.freq_hz, o.pocket.gain_db, o.pocket.q)) if o.pocket else 'off' }}</div>
+    <div><label>Factory zone</label>{{ (o.factory_project ~ ' ' ~ o.factory_zone) if o.factory_project else 'none' }}{% if o.factory_lengths %} <span class="dim">({{ o.factory_lengths|join(', ') }})</span>{% endif %}</div>
+  </div>
 </div>
 {% if warnings %}<div class="notice warn"><ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>{% endif %}
 {% if tickets %}<div class="notice">{{ tickets|length }} listening ticket{{ 's' if tickets|length != 1 }} waiting. <a href="/listen">Open Listen</a></div>{% endif %}
@@ -26,7 +32,7 @@
   <tr><th>Role</th><th>Length</th><th>Samples</th><th>Pool</th><th>Gemini places</th><th>Accepted</th><th>Target</th><th>Instruments</th></tr>
   {% for c in cards %}
   <tr><td><strong>{{ c.role }}</strong></td>
-    <td>{{ '%g'|format(c.length_value) }} {{ 's' if o.length_unit == 's' else 'beats' }} <span class="dim">({{ '%.3f'|format(c.seconds) }} s)</span></td>
+    <td>{{ '%g'|format(c.length_value) }} {{ 's' if o.length_unit == 's' else 'beats' }} <span class="dim">({{ '%.3f'|format(c.seconds) }} s)</span>{% if c.matches_factory %} <span class="pill">factory length</span>{% endif %}</td>
     <td class="mono">{{ c.length_samples }}</td><td>{{ c.pool_size }}</td><td>{{ c.gemini_slots }}</td>
     <td>{{ c.accepted }}</td><td class="mono">{{ c.target_lufs }} LUFS</td><td>{{ c.instruments }}</td></tr>
   {% endfor %}

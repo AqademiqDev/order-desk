@@ -23,7 +23,16 @@ CREATE TABLE IF NOT EXISTS orders (
     length_unit TEXT NOT NULL,          -- 's' or 'beats', one unit per order
     generative_on INTEGER NOT NULL,     -- 0 closes the Gemini lane (plan section 09, rule 01)
     target TEXT NOT NULL,               -- 'venue' or 'phone'
-    notes TEXT NOT NULL DEFAULT ''
+    notes TEXT NOT NULL DEFAULT '',
+    -- House format, added 3 Dec 2026. Orders made before keep their old behaviour (stereo,
+    -- no high-pass), so the defaults here are those; new orders always write them.
+    channels INTEGER NOT NULL DEFAULT 2,
+    highpass_hz REAL,
+    highpass_slope INTEGER NOT NULL DEFAULT 12,
+    pocket_json TEXT,
+    factory_project TEXT NOT NULL DEFAULT '',
+    factory_zone TEXT NOT NULL DEFAULT '',
+    factory_lengths_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS cards (
     id INTEGER PRIMARY KEY,
@@ -35,6 +44,7 @@ CREATE TABLE IF NOT EXISTS cards (
     target_lufs REAL NOT NULL,
     instruments TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
+    matches_factory INTEGER NOT NULL DEFAULT 0,
     UNIQUE(order_id, role)
 );
 CREATE TABLE IF NOT EXISTS batches (
@@ -141,7 +151,15 @@ CREATE TABLE IF NOT EXISTS ledger (
 
 MIGRATIONS = [("takes", "split_info_json", "TEXT"), ("jobs", "not_before", "TEXT"),
               ("takes", "raw_path", "TEXT"), ("takes", "raw_sha256", "TEXT"),
-              ("batches", "error", "TEXT")]
+              ("batches", "error", "TEXT"),
+              ("orders", "channels", "INTEGER NOT NULL DEFAULT 2"),
+              ("orders", "highpass_hz", "REAL"),
+              ("orders", "highpass_slope", "INTEGER NOT NULL DEFAULT 12"),
+              ("orders", "pocket_json", "TEXT"),
+              ("orders", "factory_project", "TEXT NOT NULL DEFAULT ''"),
+              ("orders", "factory_zone", "TEXT NOT NULL DEFAULT ''"),
+              ("orders", "factory_lengths_json", "TEXT NOT NULL DEFAULT '[]'"),
+              ("cards", "matches_factory", "INTEGER NOT NULL DEFAULT 0")]
 
 
 def now() -> str:

@@ -86,3 +86,41 @@ def test_a_pool_of_one_leaves_no_gemini_place():
     r = intake.check(lobby_order(cards=[CardIn("bed", 13, 1), CardIn("sub", 11, 2)]))
     assert any("no room for a Gemini stem" in w for w in r.warnings)
     assert intake.gemini_slots(1) == 0 and intake.gemini_slots(4) == 3
+
+
+def test_house_format_defaults_and_checks():
+    o = lobby_order()
+    assert (o.channels, o.highpass_hz, o.highpass_slope_db_oct, o.pocket) == (1, 90.0, 12, None)
+    assert any("Channels" in x for x in errors(channels=3))
+    assert any("high-pass between" in x for x in errors(highpass_hz=5))
+    assert any("slope" in x for x in errors(highpass_slope_db_oct=18))
+    assert any("speech pocket" in x for x in errors(pocket={"freq_hz": 2500, "gain_db": 3,
+                                                             "q": 0.7}))
+    assert intake.check(lobby_order(highpass_hz=None, pocket=intake.SPEECH_POCKET)).ok
+
+
+def test_a_factory_matched_length_may_pass_30_s_with_a_warning():
+    r = intake.check(lobby_order(factory_lengths=[97, 113],
+                                 cards=[CardIn("bed", 97, 3, matches_factory=True),
+                                        CardIn("sub", 23, 2)]))
+    assert r.ok, r.errors
+    assert any("matches the factory stem" in w for w in r.warnings)
+    # Without the tick it is refused, with a hint.
+    e = errors(cards=[CardIn("bed", 97, 3), CardIn("sub", 23, 2)])
+    assert any("matches a factory stem" in x for x in e)
+    # And there is still a ceiling a take can loop.
+    e = errors(cards=[CardIn("bed", 181, 3, matches_factory=True), CardIn("sub", 23, 2)])
+    assert any("180 s at most" in x for x in e)
+
+
+def test_factory_lengths_in_the_zone_are_respected():
+    e = errors(factory_lengths=[23, 29], cards=[CardIn("bed", 13, 2), CardIn("sub", 23, 2)])
+    assert any("already used by a factory stem" in x for x in e)
+    r = intake.check(lobby_order(factory_lengths=[26],
+                                 cards=[CardIn("bed", 13, 2), CardIn("sub", 11, 2)]))
+    assert r.ok and any("shares a factor with the factory's 26" in w for w in r.warnings)
+    # A matched pair that isn't coprime (the factory's own choice) only warns.
+    r = intake.check(lobby_order(factory_lengths=[124, 62], length_unit="s",
+                                 cards=[CardIn("bed", 124, 2, matches_factory=True),
+                                        CardIn("sub", 62, 2, matches_factory=True)]))
+    assert r.ok and any("share a factor of 62" in w for w in r.warnings)

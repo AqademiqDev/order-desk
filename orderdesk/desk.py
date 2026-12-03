@@ -155,20 +155,26 @@ class Desk:
         with self.db.conn() as c:
             cur = c.execute(
                 "INSERT INTO orders(created_at, created_by, zone, client_name, venue_name, vibe,"
-                " musical_key, tempo_bpm, length_unit, generative_on, target, notes)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                " musical_key, tempo_bpm, length_unit, generative_on, target, notes, channels,"
+                " highpass_hz, highpass_slope, pocket_json, factory_project, factory_zone,"
+                " factory_lengths_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (now(), person.name, order.zone.strip(), order.client_name.strip(),
                  order.venue_name.strip(), order.vibe.strip(), order.musical_key.strip(),
                  order.tempo_bpm, order.length_unit, int(order.generative_on), order.target,
-                 order.notes.strip()),
+                 order.notes.strip(), order.channels, order.highpass_hz,
+                 order.highpass_slope_db_oct,
+                 json.dumps(order.pocket) if order.pocket else None,
+                 order.factory_project.strip(), order.factory_zone.strip(),
+                 json.dumps(list(order.factory_lengths))),
             )
             oid = cur.lastrowid
             for card in result.cards:
                 c.execute(
                     "INSERT INTO cards(order_id, role, length_value, length_samples, pool_size,"
-                    " target_lufs, instruments, notes) VALUES (?,?,?,?,?,?,?,?)",
+                    " target_lufs, instruments, notes, matches_factory)"
+                    " VALUES (?,?,?,?,?,?,?,?,?)",
                     (oid, card.role, card.length_value, card.length_samples, card.pool_size,
-                     card.target_lufs, card.instruments, card.notes),
+                     card.target_lufs, card.instruments, card.notes, int(card.matches_factory)),
                 )
         self.db.event(person.name, "order created", oid, warnings=result.warnings)
         return oid, result
@@ -196,10 +202,27 @@ class Desk:
         oi = intake.OrderIn(
             zone=o["zone"], length_unit=o["length_unit"], tempo_bpm=o["tempo_bpm"],
             target=o["target"], generative_on=bool(o["generative_on"]),
-            cards=[intake.CardIn(c["role"], c["length_value"], c["pool_size"], c["target_lufs"])
+            cards=[intake.CardIn(c["role"], c["length_value"], c["pool_size"], c["target_lufs"],
+                                 matches_factory=bool(c["matches_factory"]))
                    for c in cards],
+            channels=o["channels"], highpass_hz=o["highpass_hz"],
+            highpass_slope_db_oct=o["highpass_slope"],
+            pocket=json.loads(o["pocket_json"]) if o["pocket_json"] else None,
+            factory_lengths=json.loads(o["factory_lengths_json"] or "[]"),
         )
         return intake.check(oi).warnings
+
+    def conform_settings(self, oid: int, role: str) -> "cf.ConformSettings":
+        """The conform settings an order and its card give, before any Change round."""
+        o = self.order(oid)
+        card = self.card(oid, role)
+        return cf.ConformSettings(
+            target_lufs=card["target_lufs"],
+            channels=int(o["channels"]),
+            highpass_hz=o["highpass_hz"],
+            highpass_slope_db_oct=int(o["highpass_slope"]),
+            pocket=json.loads(o["pocket_json"]) if o["pocket_json"] else None,
+        )
 
     # ----- spend -----
 
@@ -438,7 +461,7 @@ class Desk:
             try:
                 x, sr = cf.load(self.abs(r["path"]))
                 res = cf.conform(x, sr, role=r["role"], length_samples=card["length_samples"],
-                                 target_lufs=card["target_lufs"])
+                                 settings=self.conform_settings(oid, r["role"]))
             except cf.ConformError as e:
                 self.db.run("INSERT INTO loops(split_id, order_id, role, origin, status, error)"
                             " VALUES (?,?,?, 'gemini', 'failed', ?)", r["id"], oid, r["role"],

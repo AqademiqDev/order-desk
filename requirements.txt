@@ -11,3 +11,5 @@ pytest==9.2.0
 httpx==0.29.0
 # Stop 3: the Lyria generator (Gemini API).
 google-genai==3.6.1
+# Step 2, stop 3: reading the factory's voices.yaml files for the catalogue (as the factory does).
+PyYAML==6.0.3

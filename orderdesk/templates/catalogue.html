@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Catalogue{% endblock %}
+{% block body %}
+<h1>Catalogue</h1>
+<p class="dim">Instruments the factory has already made and approved by ear, read from the workshop's files. An order that uses only approved instruments needs no instrument check. Read only: Order Desk changes nothing in the factory.</p>
+{% if not configured %}
+<div class="notice warn">Set <span class="mono">factory_workshop_dir</span> in the settings to the workshop folder to see the catalogue.</div>
+{% else %}
+<form method="get" action="/catalogue" class="row" style="align-items:end;margin-bottom:12px">
+  <div><label>Search</label><input type="text" name="q" value="{{ q }}" placeholder="piano, harp, tanpura"></div>
+  <div><label>Status</label><select name="status"><option value="">all</option>
+    {% for s in ['approved', 'demo', 'draft'] %}<option value="{{ s }}" {{ 'selected' if s == status }}>{{ s }}</option>{% endfor %}</select></div>
+  <div><button class="quiet" type="submit">Filter</button></div>
+</form>
+<p class="dim" style="font-size:13px">{{ items|length }} instrument{{ 's' if items|length != 1 }}.</p>
+<table>
+  <tr><th>Instrument</th><th>Status</th><th>Where</th><th>Kind</th><th>Recorded takes</th><th>Notes</th></tr>
+  {% for i in items %}
+  <tr><td><strong>{{ i.name }}</strong>{% if i.comment %}<div class="dim" style="font-size:12px">{{ i.comment }}</div>{% endif %}</td>
+    <td><span class="pill">{{ i.status }}</span></td>
+    <td>{{ i.where }}<div class="dim mono" style="font-size:11px">{{ i.file }}</div></td>
+    <td>{{ i.kind }}</td>
+    <td>{{ i.takes or '' }}</td>
+    <td class="mono" style="font-size:12px">{% if i.notes %}{{ i.notes[0] }} to {{ i.notes[-1] }}{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

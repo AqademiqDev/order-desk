@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% set nav = 'orders' %}
+{% block title %}Recorded sounds · {{ o.zone }}{% endblock %}
+{% block body %}
+<div class="dim"><a href="/orders/{{ o.id }}">{{ o.zone }}</a> · Recorded sounds for the factory lane</div>
+<h1>Recorded sounds</h1>
+<p class="dim">Search freesound.org in your own browser (its API is for non-commercial use only), download the sound, and add it here with its link and licence. Or pick one from a local sample library. Order Desk checks the licence, pins the file by SHA-256, and puts it on a listening ticket. Only sounds you tick go into a trial bundle, and only the producer brings a bundle into the factory, by running its command.</p>
+{% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
+{% if made %}<div class="notice"><strong>Trial bundle made.</strong> Review it, then run this in the workshop (WSL):<div class="mono" style="margin-top:6px;user-select:all">{{ made }}</div></div>{% endif %}
+{% if reasons %}<div class="notice warn">Turned down for this order so far: {{ reasons|join('; ') }}. Use these to shape the next search.</div>{% endif %}
+
+<h2>Add a sound</h2>
+<form class="card" method="post" action="/orders/{{ o.id }}/sources/add" enctype="multipart/form-data">
+  <div class="row">
+    <div><label>From</label>
+      <select name="origin"><option value="freesound">Freesound</option><option value="file">Another source</option></select></div>
+    <div><label>Set (folder name in the factory)</label><input type="text" name="set_name" placeholder="freesound-rain" required></div>
+    <div><label>Licence</label>
+      <select name="licence">
+        {% for l in licences %}<option value="{{ l }}">{{ l }}</option>{% endfor %}
+        {% for l in refused %}<option value="{{ l }}">{{ l }} (refused)</option>{% endfor %}
+      </select></div>
+  </div>
+  <div class="row">
+    <div style="flex:2 1 320px"><label>Link (the Freesound sound page)</label><input type="text" name="url" placeholder="https://freesound.org/people/name/sounds/123456/" style="width:100%"></div>
+    <div><label>Creator (needed for CC BY)</label><input type="text" name="creator"></div>
+    <div><label>Title</label><input type="text" name="title"></div>
+  </div>
+  <div class="row">
+    <div><label>The sound file you downloaded (WAV, FLAC or AIFF)</label><input type="file" name="file" accept=".wav,.flac,.aif,.aiff"></div>
+    <div><label>Licence page, saved (optional; needed for the Iowa terms)</label><input type="file" name="licence_page"></div>
+  </div>
+  <label>Terms, word for word (Iowa MIS terms only)</label><input type="text" name="terms_quote" style="width:100%">
+  <p><button type="submit">Add to the shortlist</button></p>
+</form>
+
+{% if libraries %}
+<h2>From a local library</h2>
+<form method="get" action="/orders/{{ o.id }}/sources" class="row" style="align-items:end">
+  <div><label>Search the libraries ({% for l in libraries %}{{ l.name }}: {{ l.licence }}{{ ', ' if not loop.last }}{% endfor %})</label><input type="text" name="q" value="{{ q }}" placeholder="piano C4"></div>
+  <div><button class="quiet" type="submit">Search</button></div>
+</form>
+{% if q %}
+<table>
+  <tr><th>File</th><th>Library</th><th>Licence</th><th>Add to set</th></tr>
+  {% for f in library %}
+  <tr><td class="mono">{{ f.rel }}</td><td>{{ f.library }}</td><td>{{ f.licence }}</td>
+    <td><form method="post" action="/orders/{{ o.id }}/sources/add" style="display:flex;gap:6px">
+      <input type="hidden" name="origin" value="library"><input type="hidden" name="library" value="{{ f.library }}"><input type="hidden" name="rel" value="{{ f.rel }}">
+      <input type="text" name="set_name" placeholder="set" required style="width:140px"><button class="quiet" type="submit">Add</button></form></td></tr>
+  {% else %}<tr><td colspan="4" class="dim">Nothing matches.</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% endif %}
+
+<h2>The shortlist</h2>
+{% if sounds %}
+<table>
+  <tr><th>Sound</th><th>Set</th><th>Licence</th><th>Readings</th><th>Status</th></tr>
+  {% for s in sounds %}
+  <tr><td><strong>{{ s.title or s.original_name }}</strong>{% if s.creator %} <span class="dim">by {{ s.creator }}</span>{% endif %}
+      {% if s.url %}<div class="dim mono" style="font-size:11px">{{ s.url }}</div>{% endif %}<div class="dim mono" style="font-size:11px">{{ s.sha256[:16] }}</div></td>
+    <td>{{ s.set_name }}</td><td>{{ s.licence }}</td>
+    <td class="mono" style="font-size:12px">{{ s.readings.seconds }} s · {{ s.readings.sample_rate }} Hz · {{ s.readings.channels }} ch{% if s.readings.lufs is not none %} · {{ s.readings.lufs }} LUFS{% endif %}</td>
+    <td>{{ s.status }}{% if s.reason %}<div class="dim" style="font-size:12px">{{ s.reason }}</div>{% endif %}</td></tr>
+  {% endfor %}
+</table>
+<div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap">
+  {% if shortlisted %}<form method="post" action="/orders/{{ o.id }}/sources/listen"><button type="submit">Listen to the {{ shortlisted|length }} waiting</button></form>{% endif %}
+  {% for set in ticked_sets %}<form method="post" action="/orders/{{ o.id }}/sources/bundle"><input type="hidden" name="set_name" value="{{ set }}"><button class="quiet" type="submit">Make the trial bundle for {{ set }}</button></form>{% endfor %}
+</div>
+{% else %}<p class="dim">No sounds yet.</p>{% endif %}
+
+{% if bundles %}
+<h2>Trial bundles</h2>
+<table>
+  <tr><th>Set</th><th>Sounds</th><th>Made</th><th>Run in the workshop (WSL)</th></tr>
+  {% for b in bundles %}<tr><td>{{ b.set_name }}</td><td>{{ b.files }}</td><td class="dim">{{ b.made_at[:16].replace('T', ' ') }} · {{ b.made_by }}</td><td class="mono" style="font-size:12px;user-select:all">{{ b.command }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% endblock %}

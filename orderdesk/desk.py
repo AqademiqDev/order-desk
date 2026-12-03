@@ -54,6 +54,8 @@ class Desk:
         self.heavy_max_seen = 0
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
+        from .sourcing import Sourcing  # Recorded sounds (step 2, stop 3).
+        self.sourcing = Sourcing(self)
         # Resume: a job that was running when the app stopped runs again, except a
         # generation, which may already have been paid for: it is marked failed, not re-sent.
         self._fail_interrupted_generations()

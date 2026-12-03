@@ -48,6 +48,10 @@ class Settings:
     # The factory's listening desk folder: <workshop>/renders/_desk (step 2, stop 2). On the
     # producer's laptop: \\wsl.localhost\Ubuntu\home\<user>\stem-factory-dev\renders\_desk
     factory_desk_dir: Path | None = None
+    # The workshop itself, read only, for the catalogue (step 2, stop 3).
+    factory_workshop_dir: Path | None = None
+    # Local sample libraries: name, path, licence, and the source text the ledger needs.
+    libraries: list[dict] = field(default_factory=list)
     # Stop 3: the paid Lyria generator. The key lives in a file outside the repo.
     gemini_key_file: Path | None = None
     gemini_timeout_s: float = 600.0
@@ -127,6 +131,13 @@ def from_dict(raw: dict, data_dir: Path, base: Path | None = None) -> Settings:
         split_timeout_s=float(raw.get("split_timeout_s", 7200)),
         min_free_gb=float(raw.get("min_free_gb", 5.0)),
         factory_desk_dir=path_or_none("factory_desk_dir"),
+        factory_workshop_dir=path_or_none("factory_workshop_dir"),
+        libraries=[{**lib, "path": str((Path(lib["path"]) if Path(lib["path"]).is_absolute()
+                                         else base / lib["path"]).resolve()),
+                    "terms_page": (str((Path(lib["terms_page"]) if Path(lib["terms_page"])
+                                        .is_absolute() else base / lib["terms_page"]).resolve())
+                                   if lib.get("terms_page") else "")}
+                   for lib in raw.get("libraries", [])],
         gemini_key_file=path_or_none("gemini_key_file"),
         gemini_timeout_s=float(raw.get("gemini_timeout_s", 600)),
         lyria_backend=raw.get("lyria_backend", "gemini_api"),

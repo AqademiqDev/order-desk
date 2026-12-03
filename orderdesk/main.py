@@ -18,6 +18,9 @@ from fastapi.templating import Jinja2Templates
 
 from . import conform as cf
 from . import bridge as br
+from . import catalogue as cat
+from . import sources as src
+from .sourcing import library_index
 from . import changes, intake, ledger, prompts
 from .desk import Desk, DeskError
 from .settings import Settings
@@ -164,6 +167,10 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         o["pocket"] = json.loads(o["pocket_json"]) if o.get("pocket_json") else None
         o["factory_lengths"] = json.loads(o.get("factory_lengths_json") or "[]")
         cards = desk.cards(oid)
+        catalogue_items = catalogue_list()
+        for c in cards:
+            c["not_in_catalogue"] = (cat.unknown(c["instruments"], catalogue_items)
+                                     if catalogue_items else [])
         accepted = desk.accepted_loops(oid)
         for c in cards:
             c["seconds"] = c["length_samples"] / intake.SAMPLE_RATE
@@ -304,6 +311,10 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
             ctx["takes"] = [dict(r) for r in desk.db.all(
                 "SELECT * FROM takes WHERE batch_id=? ORDER BY id", t["ref_id"])]
             ctx["tags"] = changes.ALL_TAGS
+        elif t["kind"] == "source_audition":
+            ctx["sounds"] = [s for s in desk.sourcing.for_order(o["id"])
+                             if s["status"] == "shortlisted"]
+            ctx["reasons"] = desk.sourcing.rejected_reasons(o["id"])
         elif t["kind"] == "stem_pick":
             splits = [dict(r) for r in desk.db.all(
                 "SELECT * FROM splits WHERE take_id=? ORDER BY id", t["ref_id"])]
@@ -372,6 +383,11 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
                     # Changes to the music itself: new takes, with the cost shown first.
                     return RedirectResponse(f"/orders/{t['order_id']}/gemini?note="
                                             + quote(" ".join(n for n in notes if n)), 303)
+            elif t["kind"] == "source_audition":
+                decisions = {int(k[6:]): (v, form.get(f"reason_{k[6:]}", ""))
+                             for k, v in form.items() if k.startswith("sound_")}
+                desk.sourcing.decide(p, tid, decisions, form.get("none_reason", ""))
+                return RedirectResponse(f"/orders/{t['order_id']}/sources", 303)
             elif t["kind"] == "stem_pick":
                 ids = [int(k[6:]) for k in form.keys() if k.startswith("split_")]
                 picks = {i: ((form.get(f"role_{i}") or "") if form.get(f"use_{i}") else None)
@@ -396,9 +412,127 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
                 if notes:
                     return RedirectResponse(f"/orders/{t['order_id']}/gemini?note="
                                             + quote(" ".join(notes)), 303)
-        except DeskError as e:
+        except (DeskError, src.SourceError) as e:
             return RedirectResponse(f"/listen/{tid}?error=" + quote(str(e)), 303)
         return RedirectResponse("/listen", 303)
+
+    # ----- Recorded sounds (step 2, stop 3) -----
+
+    def catalogue_list() -> list:
+        if not settings.factory_workshop_dir or not Path(settings.factory_workshop_dir).is_dir():
+            return []
+        return cat.read(settings.factory_workshop_dir)
+
+    @app.get("/orders/{oid}/sources", response_class=HTMLResponse)
+    def sources_page(request: Request, oid: int, q: str = "", error: str = "", made: str = ""):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        sounds = desk.sourcing.for_order(oid)
+        sets = sorted({s["set_name"] for s in sounds})
+        return page(request, "sources.html", o=desk.order(oid), sounds=sounds, sets=sets,
+                    ticked_sets=sorted({s["set_name"] for s in sounds if s["status"] == "ticked"}),
+                    shortlisted=[s for s in sounds if s["status"] == "shortlisted"],
+                    bundles=desk.sourcing.bundles(oid), q=q, error=error, made=made,
+                    library=library_index(settings.libraries, q) if q else [],
+                    libraries=settings.libraries, licences=src.ALLOWED_LICENCES,
+                    refused=list(src.REFUSED_LICENCES), reasons=desk.sourcing.rejected_reasons(oid))
+
+    @app.post("/orders/{oid}/sources/add")
+    async def sources_add(request: Request, oid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        form = await request.form()
+        try:
+            origin = form.get("origin", "file")
+            lib_file = None
+            licence = form.get("licence", "")
+            fields = {"title": form.get("title", ""), "creator": form.get("creator", ""),
+                      "url": form.get("url", ""), "terms_quote": form.get("terms_quote", "")}
+            lic_page = None
+            up_lic = form.get("licence_page")
+            if up_lic is not None and getattr(up_lic, "filename", ""):
+                lic_page = (up_lic.filename, await up_lic.read())
+            if origin == "library":
+                lib = next((x for x in settings.libraries if x["name"] == form.get("library")),
+                           None)
+                if lib is None:
+                    raise src.SourceError("No such library.")
+                lib_file = (Path(lib["path"]) / form.get("rel", "")).resolve()
+                if Path(lib["path"]).resolve() not in lib_file.parents or not lib_file.is_file():
+                    raise src.SourceError("That file isn't in the library.")
+                licence = lib["licence"]
+                fields = {"title": form.get("title") or f"{lib_file.stem}, {lib.get('title', lib['name'])}",
+                          "creator": lib.get("creator", ""), "url": lib.get("url", ""),
+                          "terms_quote": lib.get("terms_quote", "")}
+                if lib.get("terms_page"):
+                    tp = Path(lib["terms_page"])
+                    lic_page = (tp.name, tp.read_bytes())
+            s = src.SourceIn(set_name=form.get("set_name", "").strip(), origin=origin,
+                             licence=licence, **fields)
+            data, name = None, ""
+            up = form.get("file")
+            if lib_file is None:
+                if up is None or not getattr(up, "filename", ""):
+                    raise src.SourceError("Choose the sound file you downloaded.")
+                data, name = await up.read(), up.filename
+            desk.sourcing.add(p, oid, s, data=data, original_name=name, library_file=lib_file,
+                              licence_page=lic_page)
+        except src.SourceError as e:
+            return RedirectResponse(f"/orders/{oid}/sources?error=" + quote(str(e)), 303)
+        return RedirectResponse(f"/orders/{oid}/sources", 303)
+
+    @app.post("/orders/{oid}/sources/listen")
+    def sources_listen(request: Request, oid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        try:
+            tid = desk.sourcing.ask_listen(p, oid)
+        except src.SourceError as e:
+            return RedirectResponse(f"/orders/{oid}/sources?error=" + quote(str(e)), 303)
+        return RedirectResponse(f"/listen/{tid}", 303)
+
+    @app.post("/orders/{oid}/sources/bundle")
+    def sources_bundle(request: Request, oid: int, set_name: str = Form(...)):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        try:
+            out = desk.sourcing.bundle(p, oid, set_name)
+        except src.SourceError as e:
+            return RedirectResponse(f"/orders/{oid}/sources?error=" + quote(str(e)), 303)
+        return RedirectResponse(f"/orders/{oid}/sources?made=" + quote(out["command"]), 303)
+
+    @app.get("/audio/source/{sid}")
+    def audio_source(sid: int):
+        row = desk.db.one("SELECT * FROM sources WHERE id=?", sid)
+        if row is None:
+            return Response(status_code=404)
+        path = desk.abs(row["path"])
+        if not path.exists() or src.sha256_file(path) != row["sha256"]:
+            return Response("This file changed or was moved; not played.", status_code=409)
+        if path.suffix.lower() in (".wav", ".flac"):
+            return FileResponse(path, media_type="audio/wav" if path.suffix.lower() == ".wav"
+                                else "audio/flac")
+        # Browsers don't play AIFF: decode it to WAV, losslessly, for listening only.
+        x, sr = cf.load(path)
+        return Response(cf.to_wav_bytes(x, sr), media_type="audio/wav")
+
+    @app.get("/catalogue", response_class=HTMLResponse)
+    def catalogue_page(request: Request, q: str = "", status: str = ""):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        items = catalogue_list()
+        if q:
+            items = [i for i in items if q.lower() in i.name.lower() or q.lower() in
+                     i.comment.lower() or q.lower() in i.where.lower()]
+        if status:
+            items = [i for i in items if i.status == status]
+        return page(request, "catalogue.html", items=items, q=q, status=status,
+                    configured=bool(settings.factory_workshop_dir), nav="catalogue")
 
     # ----- Library -----
 

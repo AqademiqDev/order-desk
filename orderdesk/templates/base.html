@@ -14,6 +14,7 @@
     <a href="/listen" class="{{ 'on' if nav == 'listen' }}">Listen
       <span id="listen-badge" class="badge {{ 'zero' if not open_tickets }}">{{ open_tickets }}</span></a>
     <a href="/library" class="{{ 'on' if nav == 'library' }}">Library</a>
+    <a href="/catalogue" class="{{ 'on' if nav == 'catalogue' }}">Catalogue</a>
   </nav>
   <span class="who">{{ person.name }} · {{ person.role }}
     <form method="post" action="/person/clear" style="display:inline">

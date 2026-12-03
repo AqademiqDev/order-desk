@@ -27,6 +27,8 @@ min_free_gb = 5
 # The workshop's renders/_desk folder. Factory sessions drop tickets in its inbox/; Order Desk
 # writes the answers in its answers/ and nowhere else. On the producer's laptop (WSL):
 # factory_desk_dir = "//wsl.localhost/Ubuntu/home/<user>/stem-factory-dev/renders/_desk"
+# The workshop itself, read only, for the catalogue of approved instruments.
+# factory_workshop_dir = "//wsl.localhost/Ubuntu/home/<user>/stem-factory-dev"
 
 # Length of a fake take in seconds.
 fake_take_s = 75
@@ -61,6 +63,18 @@ lyria_backend = "vertex"
 gcp_location = "global"
 # gemini_key_file = "C:/Users/<you>/.orderdesk/gemini-api-key.txt"
 gemini_timeout_s = 600
+
+# --- Step 2: local sample libraries for recorded sounds (read only) ---
+# Each needs the licence (one on the factory's list) and the source text its ledger rows carry.
+# [[libraries]]
+# name = "Iowa MIS"
+# path = "D:/samples/iowa-mis"
+# licence = "Iowa MIS terms"
+# title = "University of Iowa Musical Instrument Samples"
+# creator = "Lawrence Fritts"
+# url = "https://theremin.music.uiowa.edu/MIS.html"
+# terms_quote = "Since 1997, these recordings have been freely available on this website and may be downloaded and used for any projects, without restrictions."
+# terms_page = "D:/samples/iowa-terms.html"
 
 # People who can pick their name on the first screen.
 [[people]]

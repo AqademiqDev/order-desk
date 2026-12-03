@@ -6,8 +6,9 @@
 <div class="dim">Order {{ o.id }} · created {{ o.created_at[:16].replace('T',' ') }} by {{ o.created_by }}</div>
 <div style="display:flex;align-items:center;justify-content:space-between">
   <h1>{{ o.zone }}</h1>
+  <span><a class="button quiet" href="/orders/{{ o.id }}/sources">Recorded sounds</a>
   {% if o.generative_on %}<a class="button" href="/orders/{{ o.id }}/gemini">Gemini takes</a>
-  {% else %}<span class="pill">Generative audio off: the Gemini lane is closed</span>{% endif %}
+  {% else %}<span class="pill">Generative audio off: the Gemini lane is closed</span>{% endif %}</span>
 </div>
 <div class="card">
   <div class="row">
@@ -34,7 +35,7 @@
   <tr><td><strong>{{ c.role }}</strong></td>
     <td>{{ '%g'|format(c.length_value) }} {{ 's' if o.length_unit == 's' else 'beats' }} <span class="dim">({{ '%.3f'|format(c.seconds) }} s)</span>{% if c.matches_factory %} <span class="pill">factory length</span>{% endif %}</td>
     <td class="mono">{{ c.length_samples }}</td><td>{{ c.pool_size }}</td><td>{{ c.gemini_slots }}</td>
-    <td>{{ c.accepted }}</td><td class="mono">{{ c.target_lufs }} LUFS</td><td>{{ c.instruments }}</td></tr>
+    <td>{{ c.accepted }}</td><td class="mono">{{ c.target_lufs }} LUFS</td><td>{{ c.instruments }}{% if c.not_in_catalogue %}<div class="flag" style="font-size:12px">Not in the catalogue: {{ c.not_in_catalogue|join(', ') }}. A new instrument needs an instrument check.</div>{% endif %}</td></tr>
   {% endfor %}
 </table>
 <p class="dim" style="font-size:13px">Full pools decode to {{ '%.1f'|format(mono_mb) }} MB mono, {{ '%.1f'|format(stereo_mb) }} MB stereo in the engine.</p>

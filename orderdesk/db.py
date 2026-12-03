@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS takes (
     split_info_json TEXT,               -- splitter, model, settings and timings
     raw_path TEXT,                      -- the bytes as they came, when the take was lossy
     raw_sha256 TEXT,
+    change_json TEXT,                   -- a Change asked of the take: new prompt, new takes
     status TEXT NOT NULL,               -- new, kept, tossed
     decided_by TEXT,
     decided_at TEXT
@@ -104,8 +105,12 @@ CREATE TABLE IF NOT EXISTS loops (
     channels INTEGER,
     readings_json TEXT,
     processing_json TEXT,
-    status TEXT NOT NULL,               -- review, accepted, rejected, failed
+    status TEXT NOT NULL,               -- review, accepted, rejected, failed, changed
     error TEXT,
+    parent_id INTEGER,                  -- the version this one was changed from (A of A and B)
+    round INTEGER NOT NULL DEFAULT 0,   -- Change rounds behind this version
+    settings_json TEXT,                 -- the conform settings used
+    change_json TEXT,                   -- the Change that made this version
     decided_by TEXT,
     decided_at TEXT
 );
@@ -161,7 +166,12 @@ MIGRATIONS = [("takes", "split_info_json", "TEXT"), ("jobs", "not_before", "TEXT
               ("orders", "factory_zone", "TEXT NOT NULL DEFAULT ''"),
               ("orders", "factory_lengths_json", "TEXT NOT NULL DEFAULT '[]'"),
               ("cards", "matches_factory", "INTEGER NOT NULL DEFAULT 0"),
-              ("jobs", "progress", "REAL")]
+              ("jobs", "progress", "REAL"),
+              ("loops", "parent_id", "INTEGER"),
+              ("loops", "round", "INTEGER NOT NULL DEFAULT 0"),
+              ("loops", "settings_json", "TEXT"),
+              ("loops", "change_json", "TEXT"),
+              ("takes", "change_json", "TEXT")]
 
 
 def now() -> str:

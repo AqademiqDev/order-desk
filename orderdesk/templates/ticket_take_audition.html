@@ -4,7 +4,7 @@
 {% block body %}
 <div class="dim"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
 <h1>Take audition</h1>
-<p class="dim">{{ takes|length }} take{{ 's' if takes|length != 1 }} · {{ batch.model }}{% if batch.simulated %} · test data{% endif %}. Keep the takes worth using: split them into stems, or keep a solo-instrument take whole with no split. Tossed takes are set aside, not deleted.</p>
+<p class="dim">{{ takes|length }} take{{ 's' if takes|length != 1 }} · {{ batch.model }}{% if batch.simulated %} · test data{% endif %}. Keep the takes worth using: split them into stems, or keep a solo-instrument take whole with no split. Change keeps the take and opens the Gemini page with your note on the prompt (new takes are paid; the cost shows first). Tossed takes move to _to_delete.</p>
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
 <div class="card"><label>Prompt</label>{{ batch.prompt }}</div>
 <form method="post" action="/listen/{{ t.id }}">
@@ -17,7 +17,12 @@
     <td class="choice">
       <label><input type="radio" name="take_{{ tk.id }}" value="keep" required> Keep and split</label>
       <label title="For a solo-instrument take: no Demucs split, the whole take becomes the stem"><input type="radio" name="take_{{ tk.id }}" value="whole"> Keep whole</label>
-      <label><input type="radio" name="take_{{ tk.id }}" value="toss"> Toss</label></td></tr>
+      <label><input type="radio" name="take_{{ tk.id }}" value="change"> Change</label>
+      <label><input type="radio" name="take_{{ tk.id }}" value="toss"> Toss</label>
+      <details style="flex-basis:100%"><summary class="dim">If Change: what should change</summary>
+        <div class="choice" style="flex-wrap:wrap;margin:6px 0">{% for tag in tags %}<label><input type="checkbox" name="tags_t{{ tk.id }}" value="{{ tag }}"> {{ tag }}</label>{% endfor %}</div>
+        <input type="text" name="text_t{{ tk.id }}" placeholder="A note, kept word for word" style="width:100%">
+      </details></td></tr>
   {% endfor %}
 </table>
 <p><button type="submit">Submit picks</button></p>

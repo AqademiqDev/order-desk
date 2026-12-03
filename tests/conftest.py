@@ -33,6 +33,12 @@ def settings(tmp_path: Path):
 
 
 @pytest.fixture
+def settings_(settings):
+    """The same settings, for tests that also use a local name `settings`."""
+    return settings
+
+
+@pytest.fixture
 def desk(settings):
     return Desk(settings)
 

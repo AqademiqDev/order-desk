@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from . import conform as cf
-from . import intake, ledger, prompts
+from . import changes, intake, ledger, prompts
 from .desk import Desk, DeskError
 from .settings import Settings
 from .settings import load as load_settings
@@ -185,11 +185,14 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
     # ----- Gemini -----
 
     @app.get("/orders/{oid}/gemini", response_class=HTMLResponse)
-    def gemini(request: Request, oid: int):
+    def gemini(request: Request, oid: int, note: str = ""):
         p, redirect = need_person(request)
         if redirect:
             return redirect
-        return page(request, "gemini.html", o=desk.order(oid), prompt=desk.draft_prompt(oid),
+        prompt = desk.draft_prompt(oid)
+        if note.strip():
+            prompt = prompt + " " + note.strip()
+        return page(request, "gemini.html", o=desk.order(oid), prompt=prompt,
                     model="lyria-3-pro-preview", n=min(2, settings.max_takes_per_request), errors=[],
                     **_spend(desk, settings, oid))
 
@@ -230,6 +233,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
             ctx["batch"] = dict(desk.db.one("SELECT * FROM batches WHERE id=?", t["ref_id"]))
             ctx["takes"] = [dict(r) for r in desk.db.all(
                 "SELECT * FROM takes WHERE batch_id=? ORDER BY id", t["ref_id"])]
+            ctx["tags"] = changes.ALL_TAGS
         elif t["kind"] == "stem_pick":
             splits = [dict(r) for r in desk.db.all(
                 "SELECT * FROM splits WHERE take_id=? ORDER BY id", t["ref_id"])]
@@ -237,13 +241,42 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
             ctx["hidden"] = [s for s in splits if s["hidden"]]
             ctx["quiet_dbfs"] = f"{cf.NEAR_SILENT_DBFS:g}"
         else:
-            loops = desk.loops_for_take(t["ref_id"])
+            loops = [lp for lp in desk.loops_for_take(t["ref_id"])
+                     if lp["status"] in ("review", "failed", "changed")]
             for lp in loops:
                 lp["role_flags"] = desk.role_flags(lp) if lp["status"] == "review" else []
                 if lp["length_samples"]:
                     lp["seconds"] = lp["length_samples"] / intake.SAMPLE_RATE
-            ctx["loops"] = loops
+                lp["a"] = (desk.loop(lp["parent_id"]) if lp.get("parent_id") else None)
+                lp["change"] = json.loads(lp["change_json"]) if lp.get("change_json") else None
+            # Show what is waiting for a decision; a changed version shows as A beside its B.
+            shown_as_a = {lp["a"]["id"] for lp in loops if lp["a"]}
+            ctx["loops"] = [lp for lp in loops if lp["status"] != "changed"]
+            ctx["tags"] = changes.ALL_TAGS
+            ctx["max_rounds"] = changes.MAX_ROUNDS
+            ctx["waiting"] = [lp for lp in loops if lp["status"] == "changed"
+                              and lp["id"] not in shown_as_a]
         return page(request, f"ticket_{t['kind']}.html", **ctx)
+
+    def _change_from(form, key: str) -> dict:
+        time_raw = (form.get(f"time_{key}") or "").strip()
+        try:
+            time_s = float(time_raw) if time_raw else None
+        except ValueError:
+            raise DeskError("Give the time mark in seconds, for example 7.5.") from None
+        return {"tags": form.getlist(f"tags_{key}"), "text": form.get(f"text_{key}", ""),
+                "time_s": time_s}
+
+    def _loop_decisions(form) -> dict:
+        out = {}
+        for k, v in form.items():
+            if not k.startswith("loop_"):
+                continue
+            lid = int(k[5:])
+            out[lid] = ({"change": _change_from(form, str(lid))} if v == "change"
+                        else {"accept": "keep", "keep": "keep", "keep_a": "keep_a",
+                              "reject": "toss", "toss": "toss"}.get(v, "toss"))
+        return out
 
     @app.post("/listen/{tid}")
     async def ticket_submit(request: Request, tid: int):
@@ -254,18 +287,45 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         try:
             t = desk.ticket(tid)
             if t["kind"] == "take_audition":
-                keep = {int(k[5:]): {"keep": "split", "whole": "whole"}.get(v, "toss")
-                        for k, v in form.items() if k.startswith("take_")}
+                keep = {}
+                for k, v in form.items():
+                    if not k.startswith("take_"):
+                        continue
+                    i = int(k[5:])
+                    keep[i] = ({"change": _change_from(form, f"t{i}")} if v == "change"
+                               else {"keep": "split", "whole": "whole"}.get(v, "toss"))
                 desk.decide_takes(p, tid, keep)
+                notes = [json.loads(r["change_json"])["note"] for r in desk.db.all(
+                    "SELECT change_json FROM takes WHERE batch_id=? AND status='change'",
+                    t["ref_id"])]
+                if notes:
+                    # Changes to the music itself: new takes, with the cost shown first.
+                    return RedirectResponse(f"/orders/{t['order_id']}/gemini?note="
+                                            + quote(" ".join(n for n in notes if n)), 303)
             elif t["kind"] == "stem_pick":
                 ids = [int(k[6:]) for k in form.keys() if k.startswith("split_")]
                 picks = {i: ((form.get(f"role_{i}") or "") if form.get(f"use_{i}") else None)
                          for i in ids}
                 desk.pick_stems(p, tid, picks)
             else:
-                accept = {int(k[5:]): v == "accept" for k, v in form.items()
-                          if k.startswith("loop_")}
-                desk.review_loops(p, tid, accept)
+                decisions = _loop_decisions(form)
+                asked = {lid: d["change"] for lid, d in decisions.items() if isinstance(d, dict)}
+                if asked and not form.get("confirmed"):
+                    # Show in plain words what will change, before anything runs.
+                    plans = {lid: desk.change_plan(lid, ch["tags"], ch["text"], ch["time_s"])
+                             for lid, ch in asked.items()}
+                    loops = {lid: desk.loop(lid) for lid in plans}
+                    return page(request, "ticket_confirm.html", t=t, o=desk.order(t["order_id"]),
+                                plans=plans, loops=loops, form=list(form.multi_items()))
+                desk.review_loops(p, tid, decisions)
+                notes = []
+                for ch in asked.values():
+                    music = [x for x in ch["tags"] if x in changes.MUSIC_TAGS]
+                    if music:
+                        notes.append(changes.music_note(music, ch["text"]))
+                if notes:
+                    return RedirectResponse(f"/orders/{t['order_id']}/gemini?note="
+                                            + quote(" ".join(notes)), 303)
         except DeskError as e:
             return RedirectResponse(f"/listen/{tid}?error=" + quote(str(e)), 303)
         return RedirectResponse("/listen", 303)
@@ -363,7 +423,7 @@ def _file(desk: Desk, row):
         return Response(status_code=404)
     path = desk.abs(row["path"])
     if not path.exists():
-        return Response("This file has been set aside.", status_code=404)
+        return Response("This file was moved to _to_delete.", status_code=404)
     return FileResponse(path, media_type="audio/wav")
 
 

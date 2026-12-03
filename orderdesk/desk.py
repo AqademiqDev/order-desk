@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import conform as cf
-from . import files, intake, ledger, prompts
+from . import changes, files, intake, ledger, prompts
 from .db import Db, now, today_prefix
 from .lanes.base import SUGGESTED_ROLE, Generator, Splitter
 from .lanes.demucs_splitter import DemucsSplitter
@@ -30,7 +30,7 @@ from .lanes import lyria
 from .lanes.lyria import LyriaGenerator
 from .settings import REPO_ROOT, Person, Settings
 
-HEAVY_KINDS = {"split", "conform_take"}  # One at a time on this laptop (plan section 10).
+HEAVY_KINDS = {"split", "conform_take", "reconform"}  # One at a time on this laptop (plan section 10).
 # A file the browser is still streaming can't be moved on Windows: try again every 30 s, for
 # up to about 15 minutes.
 SET_ASIDE_ATTEMPTS = 30
@@ -352,19 +352,41 @@ class Desk:
         takes = self.db.all("SELECT * FROM takes WHERE batch_id=?", t["ref_id"])
         if any(r["id"] not in keep for r in takes):
             raise DeskError("Keep or toss every take before submitting.")
-        choice = {i: ("split" if v is True else "toss" if v is False else v)
-                  for i, v in keep.items()}
-        if any(v not in ("split", "whole", "toss") for v in choice.values()):
-            raise DeskError("Each take is split, used whole or tossed.")
+        asked: dict[int, dict] = {}
+        choice: dict[int, str] = {}
+        for i, v in keep.items():
+            if isinstance(v, dict) and "change" in v:
+                asked[i] = v["change"]
+                choice[i] = "change"
+            else:
+                choice[i] = "split" if v is True else "toss" if v is False else v
+        if any(v not in ("split", "whole", "toss", "change") for v in choice.values()):
+            raise DeskError("Each take is split, used whole, changed or tossed.")
+        for i, ch in asked.items():
+            bad = [x for x in ch.get("tags", []) if x not in changes.ALL_TAGS]
+            if bad:
+                raise DeskError(f"Unknown change tags: {', '.join(bad)}")
+            if not ch.get("tags") and not (ch.get("text") or "").strip():
+                raise DeskError("A Change needs a tag or a note saying what to change.")
         aside: list[str] = []
         with self.db.conn() as c:
             self._close(c, person, ticket_id)
             for r in takes:
                 k = choice[r["id"]]
-                status = {"split": "kept", "whole": "kept_whole", "toss": "tossed"}[k]
+                status = {"split": "kept", "whole": "kept_whole", "toss": "tossed",
+                          "change": "change"}[k]
                 c.execute("UPDATE takes SET status=?, decided_by=?, decided_at=? WHERE id=?",
                           (status, person.name, now(), r["id"]))
-                if k == "split":
+                if k == "change":
+                    # Not this, but close: the take stays (it was paid for) and is not split.
+                    # The note goes on the next prompt; new takes are paid, cost shown first.
+                    ch = asked[r["id"]]
+                    c.execute("UPDATE takes SET change_json=? WHERE id=?", (json.dumps({
+                        "tags": ch.get("tags", []), "text": (ch.get("text") or "").strip(),
+                        "time_s": ch.get("time_s"), "by": person.name, "at": now(),
+                        "note": changes.music_note(ch.get("tags", []), ch.get("text") or ""),
+                    }), r["id"]))
+                elif k == "split":
                     self._enqueue(c, "split", take_id=r["id"])
                 elif k == "whole":
                     self._enqueue(c, "use_whole", take_id=r["id"])
@@ -376,6 +398,7 @@ class Desk:
             self._event(c, person, "takes decided", t["order_id"],
                         split=[i for i, k in choice.items() if k == "split"],
                         whole=[i for i, k in choice.items() if k == "whole"],
+                        changed=[i for i, k in choice.items() if k == "change"],
                         tossed=[i for i, k in choice.items() if k == "toss"])
 
     def _use_whole(self, take_id: int) -> None:
@@ -498,8 +521,9 @@ class Desk:
             card = self.card(oid, r["role"])
             try:
                 x, sr = cf.load(self.abs(r["path"]))
+                settings = self.conform_settings(oid, r["role"])
                 res = cf.conform(x, sr, role=r["role"], length_samples=card["length_samples"],
-                                 settings=self.conform_settings(oid, r["role"]))
+                                 settings=settings)
             except cf.ConformError as e:
                 self.db.run("INSERT INTO loops(split_id, order_id, role, origin, status, error)"
                             " VALUES (?,?,?, 'gemini', 'failed', ?)", r["id"], oid, r["role"],
@@ -512,40 +536,195 @@ class Desk:
             # Written last, so a restart mid-conform simply conforms this stem again.
             self.db.run(
                 "INSERT INTO loops(split_id, order_id, role, origin, path, sha256, length_samples,"
-                " sample_rate, channels, readings_json, processing_json, status)"
-                " VALUES (?,?,?, 'gemini', ?,?,?,?,?,?,?, 'review')",
+                " sample_rate, channels, readings_json, processing_json, status, settings_json)"
+                " VALUES (?,?,?, 'gemini', ?,?,?,?,?,?,?, 'review', ?)",
                 r["id"], oid, r["role"], self.rel(path), cf.sha256_file(path),
                 res.audio.shape[0], cf.SAMPLE_RATE, res.audio.shape[1], json.dumps(readings),
-                json.dumps(processing),
+                json.dumps(processing), json.dumps(settings.as_dict()),
             )
-        self.open_ticket(oid, "loop_review", take_id)
+        self._open_review(oid, take_id)
 
-    def review_loops(self, person: Person, ticket_id: int, accept: dict[int, bool]) -> None:
+    def _open_review(self, oid: int, take_id: int) -> None:
+        """One open loop review per take, whatever finished last."""
+        if not self.db.one("SELECT id FROM tickets WHERE kind='loop_review' AND ref_id=? AND"
+                           " status='open'", take_id):
+            self.open_ticket(oid, "loop_review", take_id)
+
+    # ----- Change rounds -----
+
+    def loop(self, loop_id: int) -> dict:
+        row = self.db.one("SELECT * FROM loops WHERE id=?", loop_id)
+        if row is None:
+            raise DeskError(f"No loop {loop_id}.")
+        return self._loop(row)
+
+    def loop_settings(self, lp: dict) -> cf.ConformSettings:
+        if lp.get("settings_json"):
+            return cf.ConformSettings.from_dict(json.loads(lp["settings_json"]))
+        return self.conform_settings(lp["order_id"], lp["role"])
+
+    def change_plan(self, loop_id: int, tags: list[str], text: str = "",
+                    time_s: float | None = None) -> changes.ChangePlan:
+        """What a Change will do, in plain words, before anything runs."""
+        lp = self.loop(loop_id)
+        try:
+            return changes.plan(self.loop_settings(lp), list(tags), text=text, time_s=time_s,
+                                loop_start_s=lp["processing"]["start_s"],
+                                loop_length_s=lp["length_samples"] / cf.SAMPLE_RATE)
+        except ValueError as e:
+            raise DeskError(str(e)) from None
+
+    def versions(self, lp: dict) -> list[dict]:
+        """This loop's earlier versions, newest first (its A, then A's A, ...)."""
+        out, seen = [], set()
+        pid = lp.get("parent_id")
+        while pid and pid not in seen:
+            seen.add(pid)
+            parent = self.loop(pid)
+            out.append(parent)
+            pid = parent.get("parent_id")
+        return out
+
+    def _reconform(self, loop_id: int, change: dict) -> None:
+        old = self.loop(loop_id)
+        if self.db.one("SELECT id FROM loops WHERE parent_id=?", loop_id):
+            return  # Already made before a restart.
+        split = dict(self.db.one("SELECT * FROM splits WHERE id=?", old["split_id"]))
+        take_id = split["take_id"]
+        p = self.change_plan(loop_id, change.get("tags", []), change.get("text", ""),
+                             change.get("time_s"))
+        rnd = int(old["round"] or 0) + 1
+        record = {**p.as_dict(), "tags": change.get("tags", []), "by": change.get("by"),
+                  "at": change.get("at"), "from_loop": loop_id, "round": rnd}
+        try:
+            x, sr = cf.load(self.abs(split["path"]))
+            res = cf.conform(x, sr, role=old["role"], length_samples=old["length_samples"],
+                             settings=p.settings)
+        except cf.ConformError as e:
+            # Nothing made: the old version comes back to review, with the reason.
+            with self.db.conn() as c:
+                c.execute("UPDATE loops SET status='review' WHERE id=?", (loop_id,))
+                c.execute("INSERT INTO loops(split_id, order_id, role, origin, status, error,"
+                          " parent_id, round, change_json) VALUES (?,?,?, 'gemini', 'failed',"
+                          " ?,?,?,?)", (old["split_id"], old["order_id"], old["role"],
+                                        f"Change round {rnd}: {e}", loop_id, rnd,
+                                        json.dumps(record)))
+            self._open_review(old["order_id"], take_id)
+            return
+        path = (self.s.order_dir(old["order_id"]) / "loops"
+                / f"loop-take{take_id:03d}-{split['stem_name']}-{old['role']}-r{rnd}.wav")
+        cf.write_wav(path, res.audio)
+        readings, processing = res.as_dicts()
+        self.db.run(
+            "INSERT INTO loops(split_id, order_id, role, origin, path, sha256, length_samples,"
+            " sample_rate, channels, readings_json, processing_json, status, parent_id, round,"
+            " settings_json, change_json) VALUES (?,?,?, 'gemini', ?,?,?,?,?,?,?, 'review',"
+            " ?,?,?,?)",
+            old["split_id"], old["order_id"], old["role"], self.rel(path),
+            cf.sha256_file(path), res.audio.shape[0], cf.SAMPLE_RATE, res.audio.shape[1],
+            json.dumps(readings), json.dumps(processing), loop_id, rnd,
+            json.dumps(p.settings.as_dict()), json.dumps(record))
+        self._open_review(old["order_id"], take_id)
+
+    def review_loops(self, person: Person, ticket_id: int,
+                     decisions: dict[int, bool | str | dict]) -> None:
+        """decisions: loop id -> "keep" (True), "toss" (False), "keep_a" (keep the earlier
+        version instead) or {"change": {"tags": [...], "text": "...", "time_s": 7.5}}.
+
+        Only a producer may keep a loop: keeping puts it in the pool (handover). Every
+        decision is one transaction; a refusal changes nothing.
+        """
         t = self.ticket(ticket_id, "loop_review")
         loops = self.loops_for_take(t["ref_id"])
         pending = [lp for lp in loops if lp["status"] == "review"]
-        if any(lp["id"] not in accept for lp in pending):
-            raise DeskError("Accept or reject every loop before submitting.")
-        # Check every file first, so a refusal changes nothing.
+        if any(lp["id"] not in decisions for lp in pending):
+            raise DeskError("Keep, toss or change every loop before submitting.")
+        kind: dict[int, str] = {}
+        asked: dict[int, dict] = {}
         for lp in pending:
-            if accept[lp["id"]] and cf.sha256_file(self.abs(lp["path"])) != lp["sha256"]:
-                raise DeskError(f"Loop {lp['id']} changed on disk since it was made; nothing "
-                                "was accepted.")
+            v = decisions[lp["id"]]
+            if isinstance(v, dict) and "change" in v:
+                kind[lp["id"]] = "change"
+                asked[lp["id"]] = v["change"]
+            else:
+                kind[lp["id"]] = {True: "keep", False: "toss"}.get(v, v)
+            if kind[lp["id"]] not in ("keep", "keep_a", "toss", "change"):
+                raise DeskError("Each loop is kept, tossed or changed.")
+        by_id = {lp["id"]: lp for lp in pending}
+        if any(k in ("keep", "keep_a") for k in kind.values()) and person.role != "producer":
+            raise DeskError("Only a producer can keep a loop: keeping puts it in the pool. "
+                            "Toss or change it, or ask a producer to listen.")
+        plans: dict[int, changes.ChangePlan] = {}
+        for lid, k in kind.items():
+            lp = by_id[lid]
+            if k == "keep_a" and not lp.get("parent_id"):
+                raise DeskError(f"Loop {lid} has no earlier version to keep.")
+            if k == "change":
+                if int(lp["round"] or 0) >= changes.MAX_ROUNDS:
+                    raise DeskError(f"Loop {lid} has had {changes.MAX_ROUNDS} Change rounds. "
+                                    "Keep it, toss it, or try another source.")
+                ch = asked[lid]
+                plans[lid] = self.change_plan(lid, ch.get("tags", []), ch.get("text", ""),
+                                              ch.get("time_s"))
+                if not plans[lid].reconform and not plans[lid].music and not plans[lid].text:
+                    raise DeskError(f"Loop {lid}: say what to change (a tag, a note or a "
+                                    "time mark).")
+        # Check every file to be kept first, so a refusal changes nothing.
+        for lid, k in kind.items():
+            target = by_id[lid] if k == "keep" else (self.loop(by_id[lid]["parent_id"])
+                                                    if k == "keep_a" else None)
+            if target and cf.sha256_file(self.abs(target["path"])) != target["sha256"]:
+                raise DeskError(f"Loop {target['id']} changed on disk since it was made; "
+                                "nothing was kept.")
         texts: list[str] = []
         aside: list[str] = []
+        at = now()
+
+        def drop(c, lp: dict) -> None:
+            c.execute("UPDATE loops SET status='rejected', decided_by=?, decided_at=? WHERE id=?",
+                      (person.name, at, lp["id"]))
+            if lp.get("path"):
+                aside.append(lp["path"])
+
         with self.db.conn() as c:
             self._close(c, person, ticket_id)
-            for lp in pending:
-                if accept[lp["id"]]:
+            for lid, k in kind.items():
+                lp = by_id[lid]
+                earlier = [v for v in self.versions(lp) if v["status"] == "changed"]
+                if k == "keep":
                     texts.append(self._accept(c, person, lp))
+                    for v in earlier:
+                        drop(c, v)
+                elif k == "keep_a":
+                    a_lp, rest = earlier[0], earlier[1:]
+                    texts.append(self._accept(c, person, a_lp))
+                    drop(c, lp)
+                    for v in rest:
+                        drop(c, v)
+                elif k == "toss":
+                    drop(c, lp)
+                    for v in earlier:
+                        drop(c, v)
                 else:
-                    c.execute("UPDATE loops SET status='rejected', decided_by=?, decided_at=?"
-                              " WHERE id=?", (person.name, now(), lp["id"]))
-                    aside.append(lp["path"])
+                    pl = plans[lid]
+                    ch = {"tags": asked[lid].get("tags", []), "text": pl.text,
+                          "time_s": pl.time_s, "by": person.name, "at": at}
+                    if pl.reconform:
+                        # Kept for the A and B listen; the new version comes back beside it.
+                        c.execute("UPDATE loops SET status='changed', decided_by=?,"
+                                  " decided_at=? WHERE id=?", (person.name, at, lid))
+                        self._enqueue(c, "reconform", loop_id=lid, change=ch)
+                    else:
+                        # Only the music itself: conform can't help; a new take can.
+                        drop(c, lp)
+                        for v in earlier:
+                            drop(c, v)
             self._set_aside_later(c, aside)
             self._event(c, person, "loops reviewed", t["order_id"],
-                        accepted=[i for i, a in accept.items() if a],
-                        rejected=[i for i, a in accept.items() if not a])
+                        kept=[i for i, k in kind.items() if k == "keep"],
+                        kept_earlier=[i for i, k in kind.items() if k == "keep_a"],
+                        tossed=[i for i, k in kind.items() if k == "toss"],
+                        changed={str(i): plans[i].as_dict() for i in plans})
         ledger.mirror(self.s.ledger_jsonl, texts)
 
     def _accept(self, c, person: Person, lp: dict) -> str:
@@ -581,6 +760,8 @@ class Desk:
                       **json.loads(take.get("split_info_json") or "{}")},
             "processing": lp["processing"],
             "readings": lp["readings"],
+            "change_rounds": [json.loads(v["change_json"]) for v in
+                              reversed([lp] + self.versions(lp)) if v.get("change_json")],
             "approved_by": person.name,
             "approver_role": person.role,
             "approved_at": at,
@@ -705,6 +886,7 @@ class Desk:
     def _handler(self, kind: str) -> Callable[..., None]:
         return {"generate": self._generate, "split": self._split,
                 "use_whole": self._use_whole, "conform_take": self._conform_take,
+                "reconform": self._reconform,
                 "set_aside": self._set_aside}[kind]
 
     def _claim(self, heavy: bool) -> dict | None:

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% set nav = 'listen' %}
+{% block title %}Confirm the changes{% endblock %}
+{% block body %}
+<div class="dim"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
+<h1>What will change</h1>
+<p class="dim">Nothing has run yet. Confirm to remake these loops; the old version stays, and the new one comes back beside it for an A and B listen.</p>
+{% for lid, pl in plans.items() %}
+<div class="card">
+  <strong>{{ loops[lid].role }} · loop {{ lid }}</strong>
+  {% if pl.steps %}
+  <ul>{% for s in pl.steps %}<li>{{ s }}</li>{% endfor %}</ul>
+  <p class="dim" style="font-size:13px;margin:0">Remade at no cost.</p>
+  {% endif %}
+  {% if pl.music %}
+  <p class="flag">⚑ {{ pl.music|join(', ') }}: these change the music itself. After you confirm, the Gemini page opens with your note added to the prompt. New takes are paid, and the cost is shown before anything is sent.{% if not pl.steps %} This loop is tossed.{% endif %}</p>
+  {% endif %}
+  {% if pl.text %}<p class="dim" style="font-size:13px">Your note, kept word for word: "{{ pl.text }}"</p>{% endif %}
+</div>
+{% endfor %}
+<form method="post" action="/listen/{{ t.id }}">
+  {% for k, v in form %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  <input type="hidden" name="confirmed" value="1">
+  <p><button type="submit">Confirm</button> <a class="button quiet" href="/listen/{{ t.id }}">Back</a></p>
+</form>
+{% endblock %}

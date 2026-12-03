@@ -349,7 +349,7 @@ def test_an_unknown_take_choice_is_refused(desk, order_id):
     desk.drain()
     t = one_ticket(desk, "take_audition")
     take = desk.db.one("SELECT id FROM takes WHERE batch_id=?", t["ref_id"])["id"]
-    with pytest.raises(DeskError, match="split, used whole or tossed"):
+    with pytest.raises(DeskError, match="split, used whole, changed or tossed"):
         desk.decide_takes(OPERATOR, t["id"], {take: "maybe"})
     assert one_ticket(desk, "take_audition")["id"] == t["id"]
 

@@ -63,7 +63,8 @@ class Settings:
 
     @property
     def set_aside_dir(self) -> Path:
-        return self.data_dir / "set-aside"
+        # Files no longer needed move here for a person to remove (handover, 3 Dec 2026).
+        return self.data_dir / "_to_delete"
 
     def order_dir(self, order_id: int) -> Path:
         return self.data_dir / "orders" / f"order-{order_id:04d}"

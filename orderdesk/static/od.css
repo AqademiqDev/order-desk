@@ -56,3 +56,4 @@ audio { width: 100%; max-width: 520px; height: 34px; vertical-align: middle; }
 .readings td { padding: 3px 10px; font-size: 13px; }
 .pill { font-size: 12px; border: 1px solid var(--cardline); border-radius: 10px; padding: 0 8px;
   color: var(--dim); }
+td audio { min-width: 280px; }

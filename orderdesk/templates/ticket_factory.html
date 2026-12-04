@@ -2,67 +2,101 @@
 {% set nav = 'listen' %}
 {% block title %}{{ t.data.title or t.id }}{% endblock %}
 {% block body %}
-<div class="dim"><a href="/listen">Listen</a> · from the factory · {{ t.data.project or '' }}</div>
+{% set src = t.data.source if t.data.source is mapping else {} %}
+<div class="dim"><a href="/listen">Listen</a> · from the factory · {{ src.project or '' }} {{ src.step or '' }} · {{ (t.data.kind or '')|string|replace('_', ' ') }} · <span class="mono" style="font-size:12px">{{ t.id }}</span></div>
 <h1>{{ t.data.title or t.id }}</h1>
-{% if t.data.context %}<p class="dim">{{ t.data.context }}</p>{% endif %}
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
-{% if answered %}<div class="notice">This ticket is already answered. The session reads the answers from the factory's desk folder.</div>{% endif %}
+{% if answered %}<div class="notice">This ticket is already answered. The session reads the answers when the producer says "answers ready: {{ t.id }}".</div>{% endif %}
 {% if not t.ok %}
-<div class="notice bad"><strong>This ticket can't be shown.</strong> The session must write a new one.<ul>{% for e in t.errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+<div class="notice bad"><strong>This ticket is refused.</strong> Nothing in it is played or answered. The session must write a new ticket.<ul>{% for e in t.errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
 {% else %}
-{% macro player(rel) %}<audio controls preload="none" src="/audio/factory/{{ t.id }}?f={{ rel|urlencode }}"></audio>{% endmacro %}
-<form method="post" action="/listen/factory/{{ t.id }}">
+{% if t.data.notes %}<div class="card"><label>How to listen</label><div style="white-space:pre-wrap">{{ t.data.notes }}</div></div>{% endif %}
+{% if t.data.waiting %}<p class="dim" style="font-size:13px">Waiting on this ticket: {{ t.data.waiting|join(', ') }}. Nothing else waits.</p>{% endif %}
+{% macro clock(s) %}{% if s is not none %}{{ '%d:%05.2f'|format((s // 60)|int, s % 60) if s % 1 else '%d:%02d'|format((s // 60)|int, (s % 60)|int) }}{% endif %}{% endmacro %}
+{% macro url(rel) %}/audio/factory/{{ t.id }}?f={{ rel|urlencode }}{% endmacro %}
+{% macro short(rel) %}{{ rel.split('/')[-1] }}{% endmacro %}
+<form id="lt" method="post" action="/listen/factory/{{ t.id }}">
+<input type="hidden" name="ticket_sha256" value="{{ t.sha256 }}">
 {% for q in t.data.questions %}
-<div class="card">
-  <div class="dim" style="font-size:12px">{{ loop.index }} · {{ types[q.type] }}</div>
-  <h2 style="margin:4px 0 8px">{{ q.text }}</h2>
-  {% if q.listen_at_s %}<p class="dim" style="font-size:13px;margin:0 0 6px">Listen at {% for m in q.listen_at_s %}{{ '%g'|format(m) }} s{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
-  {% if q.audio %}{{ player(q.audio) }}{% endif %}
+{% set qid = q.id %}
+{% set can_change = q.type != 'note' and q.get('allow_change', true) %}
+{% set readings = q.readings or {} %}
+{% set file_labels = (q.files or [])|map(attribute='label')|list %}
+{% set step_labels = (q.options or [])|map(attribute='label')|list if q.type == 'pick_step' else [] %}
+<div class="card" data-qcard="{{ qid }}" data-hasfiles="{{ '1' if q.files else '0' }}">
+  <div class="dim" style="font-size:12px">{{ qid }} · {{ types[q.type] }}</div>
+  <h2 style="margin:4px 0 8px">{{ q.prompt }}</h2>
 
-  {% if q.type == 'keep_toss_change' %}
-    <div class="choice" style="margin-top:8px">
-      {% for v in ['keep', 'toss', 'change'] %}<label><input type="radio" name="q_{{ q.id }}" value="{{ v }}" {{ 'checked' if q.default == v }}> {{ v|capitalize }}</label>{% endfor %}
-    </div>
-    <details style="margin-top:6px"><summary class="dim">If Change: what should change</summary>
-      <div class="choice" style="flex-wrap:wrap;margin:6px 0">{% for tag in tags %}<label><input type="checkbox" name="tags_{{ q.id }}" value="{{ tag }}"> {{ tag }}</label>{% endfor %}</div>
-      <div class="row">
-        <div style="flex:3 1 300px"><label>What to change (kept word for word)</label><input type="text" name="text_{{ q.id }}" style="width:100%"></div>
-        <div style="flex:1 1 120px"><label>Time mark (s)</label><input type="number" step="any" min="0" name="time_{{ q.id }}" style="width:100px"></div>
-      </div>
-    </details>
-  {% elif q.type in ('pick_one', 'pick_level') %}
-    <table>
-    {% for o in q.options %}
-      <tr><td style="width:40px"><input type="radio" name="q_{{ q.id }}" value="{{ o.id }}" {{ 'checked' if q.default == o.id }}></td>
-        <td><strong>{{ o.label or o.id }}</strong>{% if o.note %}<div class="dim" style="font-size:12px">{{ o.note }}</div>{% endif %}</td>
-        <td>{% if o.audio %}{{ player(o.audio) }}{% endif %}</td></tr>
+  {% if q.files %}
+  <table>
+    {% for f in q.files %}{% set aid = 'au_' ~ qid ~ '_' ~ loop.index %}
+    <tr><td style="width:22%"><strong>{{ f.label }}</strong><div class="dim mono" style="font-size:11px">{{ short(f.file) }}</div></td>
+      <td>
+        <audio id="{{ aid }}" controls preload="none" data-q="{{ qid }}" data-file="{{ f.file }}" src="{{ url(f.file) }}"></audio>
+        <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:6px">
+          {% if f.play_with %}<button type="button" class="quiet" data-q="{{ qid }}" data-play='{{ [f.file, f.play_with]|tojson }}' data-base="/audio/factory/{{ t.id }}?f=">Play with {{ short(f.play_with) }}</button>{% endif %}
+          {% for m in f.listen_at or [] %}{% set s = listen_mark(m) %}{% if s is not none %}<button type="button" class="quiet" data-seek="{{ s }}" data-audio="{{ aid }}">{{ m }}</button>{% else %}<span class="dim" style="font-size:13px">Listen for: {{ m }}</span>{% endif %}{% endfor %}
+        </div>
+      </td>
+      <td style="width:30%;font-size:12px" class="mono">{{ readings[f.label] or '' }}</td></tr>
     {% endfor %}
-    </table>
-  {% elif q.type == 'tick_any' %}
-    <table>
-    {% for o in q.options %}
-      <tr><td style="width:40px"><input type="checkbox" name="q_{{ q.id }}" value="{{ o.id }}" {{ 'checked' if q.default and o.id in q.default }}></td>
-        <td><strong>{{ o.label or o.id }}</strong>{% if o.note %}<div class="dim" style="font-size:12px">{{ o.note }}</div>{% endif %}</td>
-        <td>{% if o.audio %}{{ player(o.audio) }}{% endif %}</td></tr>
-    {% endfor %}
-    </table>
-  {% elif q.type == 'pass_fail' %}
-    <div class="choice" style="margin-top:8px">
-      <label><input type="radio" name="q_{{ q.id }}" value="pass" {{ 'checked' if q.default == 'pass' }}> Pass</label>
-      <label><input type="radio" name="q_{{ q.id }}" value="fail" {{ 'checked' if q.default == 'fail' }}> Fail (say why in the note)</label>
-    </div>
-  {% elif q.type == 'tick_lines' %}
-    <div style="margin-top:8px">
-    {% for line in q.lines %}
-      <label style="display:flex;gap:8px;color:var(--ink);font-size:15px;margin:4px 0"><input type="checkbox" name="q_{{ q.id }}" value="{{ loop.index0 }}"> {{ line }}</label>
-    {% endfor %}
-    </div>
-    <p class="dim" style="font-size:12px">A line left unticked needs a note saying why.</p>
+  </table>
   {% endif %}
-  <label>Note (kept word for word)</label><input type="text" name="note_{{ q.id }}" style="width:100%">
+
+  {% if q.type == 'pick_step' %}{% set sf = q.files[0] %}
+  <table>
+    <tr><th></th><th>Step</th><th>From</th><th>To</th><th>Play just this step</th><th>Readings</th></tr>
+    {% for o in q.options %}{% set a, b = parse_time(o.start), parse_time(o.end) %}
+    <tr><td style="width:32px"><input type="radio" name="a_{{ qid }}" value="{{ o.label }}" {{ 'checked' if q.default == o.label }}></td>
+      <td><strong>{{ o.label }}</strong>{% if q.default == o.label %} <span class="dim" style="font-size:12px">(suggested)</span>{% endif %}</td>
+      <td class="mono">{{ o.start }}</td><td class="mono">{{ o.end }}</td>
+      <td><button type="button" class="quiet" data-q="{{ qid }}" data-play='{{ [sf.file]|tojson }}' data-base="/audio/factory/{{ t.id }}?f=" data-start="{{ a }}" data-end="{{ b }}">Play {{ o.label }}</button>
+        {% if sf.play_with %}<button type="button" class="quiet" data-q="{{ qid }}" data-play='{{ [sf.file, sf.play_with]|tojson }}' data-base="/audio/factory/{{ t.id }}?f=" data-start="{{ a }}" data-end="{{ b }}">with {{ short(sf.play_with) }}</button>{% endif %}</td>
+      <td class="mono" style="font-size:12px">{{ readings[o.label] or '' }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  {% set others = readings.keys()|reject('in', file_labels + step_labels)|list %}
+  {% if others %}<div class="mono" style="font-size:12px;margin-top:6px">{% for k in others %}<div>{{ k }}: {{ readings[k] }}</div>{% endfor %}</div>{% endif %}
+  {% if readings %}<div class="dim" style="font-size:11px;margin-top:2px">Readings are printed beside the player. They are never used to decide.</div>{% endif %}
+
+  <div style="margin-top:10px">
+  {% if q.type == 'pick_one' %}
+    <div class="choice">{% for o in q.options %}<label><input type="radio" name="a_{{ qid }}" value="{{ o }}" {{ 'checked' if q.default == o }}> {{ o }}{% if q.default == o %} <span class="dim" style="font-size:12px">(suggested)</span>{% endif %}</label>{% endfor %}
+    {% if can_change %}<label><input type="radio" name="a_{{ qid }}" value="change"> Change</label>{% endif %}</div>
+  {% elif q.type == 'pick_any' %}
+    <div class="choice" style="flex-wrap:wrap">{% for o in q.options %}<label><input type="checkbox" name="pick_{{ qid }}" value="{{ o }}" {{ 'checked' if q.default and o in q.default }}> {{ o }}{% if q.default and o in q.default %} <span class="dim" style="font-size:12px">(suggested)</span>{% endif %}</label>{% endfor %}</div>
+    {% if can_change %}<div class="choice" style="margin-top:4px"><label><input type="radio" name="a_{{ qid }}" value="picks" checked> These picks</label><label><input type="radio" name="a_{{ qid }}" value="change"> Change instead</label></div>{% endif %}
+  {% elif q.type in ('pass_fail', 'keep_toss') %}
+    <div class="choice">{% for v in (['pass', 'fail'] if q.type == 'pass_fail' else ['keep', 'toss']) %}<label><input type="radio" name="a_{{ qid }}" value="{{ v }}" {{ 'checked' if q.default == v }}> {{ v|capitalize }}{% if q.default == v %} <span class="dim" style="font-size:12px">(suggested)</span>{% endif %}</label>{% endfor %}
+    {% if can_change %}<label><input type="radio" name="a_{{ qid }}" value="change"> Change</label>{% endif %}</div>
+  {% elif q.type == 'pick_step' %}
+    {% if can_change %}<div class="choice"><label><input type="radio" name="a_{{ qid }}" value="change"> Change (none of these steps)</label></div>{% endif %}
+  {% elif q.type == 'note' %}
+    <label>Your answer (kept word for word)</label><textarea name="text_{{ qid }}" rows="3" style="width:100%">{{ q.default or '' }}</textarea>
+  {% endif %}
+  </div>
+
+  {% if can_change %}
+  <details id="chg_{{ qid }}" style="margin-top:6px"><summary class="dim">If Change: what should change</summary>
+    <div class="choice" style="flex-wrap:wrap;margin:6px 0">{% for tag in tags %}<label><input type="checkbox" name="tags_{{ qid }}" value="{{ tag }}"> {{ tag }}</label>{% endfor %}</div>
+    <div class="row">
+      <div style="flex:3 1 300px"><label>What to change (kept word for word)</label><input type="text" name="change_{{ qid }}" style="width:100%"></div>
+      <div style="flex:1 1 160px"><label>Time marks (like 0:42, 1:10)</label><input type="text" name="marks_{{ qid }}" style="width:100%"></div>
+    </div>
+  </details>
+  {% endif %}
+  {% if q.type != 'note' %}<label>Note (kept word for word)</label><input type="text" name="note_{{ qid }}" style="width:100%">{% endif %}
+  <input type="hidden" name="heard_{{ qid }}" value="[]">
+  {% if q.files %}<div class="dim" style="font-size:12px;margin-top:4px">Played: <span id="heard_txt_{{ qid }}">nothing yet</span></div>{% endif %}
 </div>
 {% endfor %}
-{% if not answered %}<p><button type="submit">Send the answers to the session</button></p>{% endif %}
+{% if not answered %}
+<div class="card"><label>What you listened on (optional, your words)</label><input type="text" name="device" style="width:100%" placeholder="for example AirPods, or the lobby speakers"></div>
+<p><button type="submit">Send the answers</button> <span class="dim" style="font-size:13px">Answered by {{ person.name }} ({{ person.role }}). Written once; a second round is a new ticket.</span></p>
+{% endif %}
 </form>
+<script src="/static/listening.js"></script>
 {% endif %}
 {% endblock %}

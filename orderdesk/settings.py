@@ -45,9 +45,14 @@ class Settings:
     split_timeout_s: float = 7200.0
     # Disk guard: a split is refused when the data drive has less than this free.
     min_free_gb: float = 5.0
-    # The factory's listening desk folder: <workshop>/renders/_desk (step 2, stop 2). On the
-    # producer's laptop: \\wsl.localhost\Ubuntu\home\<user>\stem-factory-dev\renders\_desk
-    factory_desk_dir: Path | None = None
+    # Listening tickets (the producer's LISTENING_TICKETS.md): factory sessions write tickets
+    # in the first folder, Order Desk writes answers in the second and nowhere else. His
+    # default is ~/listening in WSL; his fallback is <workshop>/renders/_tickets.
+    listening_tickets_dir: Path = field(
+        default_factory=lambda: Path("~/listening/tickets").expanduser())
+    listening_answers_dir: Path = field(
+        default_factory=lambda: Path("~/listening/answers").expanduser())
+    listening_configured: bool = False  # named in the settings file: say so if unreachable
     # The workshop itself, read only, for the catalogue (step 2, stop 3).
     factory_workshop_dir: Path | None = None
     # Local sample libraries: name, path, licence, and the source text the ledger needs.
@@ -109,9 +114,13 @@ def from_dict(raw: dict, data_dir: Path, base: Path | None = None) -> Settings:
         v = raw.get(key)
         if not v:
             return None
-        p = Path(v)
+        p = Path(v).expanduser()
         return p if p.is_absolute() else (base / p).resolve()
 
+    if raw.get("factory_desk_dir"):
+        raise SystemExit("factory_desk_dir is retired: Order Desk now reads the producer's "
+                         "listening tickets. Set listening_tickets_dir and "
+                         "listening_answers_dir instead (see settings.example.toml).")
     people = [Person(p["name"], p.get("role", "operator")) for p in raw.get("people", [])]
     s = Settings(
         data_dir=Path(data_dir),
@@ -134,7 +143,11 @@ def from_dict(raw: dict, data_dir: Path, base: Path | None = None) -> Settings:
         splitter_outputs_dir=path_or_none("splitter_outputs_dir"),
         split_timeout_s=float(raw.get("split_timeout_s", 7200)),
         min_free_gb=float(raw.get("min_free_gb", 5.0)),
-        factory_desk_dir=path_or_none("factory_desk_dir"),
+        listening_tickets_dir=(path_or_none("listening_tickets_dir")
+                               or Path("~/listening/tickets").expanduser()),
+        listening_answers_dir=(path_or_none("listening_answers_dir")
+                               or Path("~/listening/answers").expanduser()),
+        listening_configured=bool(raw.get("listening_tickets_dir")),
         factory_workshop_dir=path_or_none("factory_workshop_dir"),
         libraries=[{**lib, "path": str((Path(lib["path"]) if Path(lib["path"]).is_absolute()
                                          else base / lib["path"]).resolve()),

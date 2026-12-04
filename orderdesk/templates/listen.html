@@ -11,15 +11,16 @@
                'loop_review': 'Hear each loop go round its join, then keep, toss or change it.',
                'source_audition': 'Keep the recorded sounds worth having, toss the rest with a reason.',
                'check_mix': 'Hear the zone in the engine and pass or fail each check mix.'} %}
-{% if factory_down %}<div class="notice warn">The factory's listening desk isn't reachable at <span class="mono">{{ factory_dir }}</span>. Is WSL running? Factory tickets show here once it is.</div>{% endif %}
+{% if factory_down %}<div class="notice warn">The listening tickets folder isn't reachable at <span class="mono">{{ factory_dir }}</span>. Is WSL running? Factory tickets show here once it is.</div>{% endif %}
 {% if factory %}
 <h2>From the factory</h2>
 <table>
-  <tr><th>Ticket</th><th>Project</th><th>What it asks</th><th>Questions</th></tr>
-  {% for ft in factory %}
-  <tr><td><a href="/listen/factory/{{ ft.id }}"><strong>{{ ft.data.title or ft.id }}</strong></a>{% if not ft.ok %} <span class="flag">can't be shown</span>{% endif %}</td>
-    <td>{{ ft.data.project or '' }}</td>
-    <td>{{ (ft.data.kind or '').replace('_', ' ') }}</td>
+  <tr><th>Ticket</th><th>Project and step</th><th>Kind</th><th>Waiting on it</th><th>Questions</th></tr>
+  {% for ft in factory %}{% set src = ft.data.source if ft.data.source is mapping else {} %}
+  <tr><td><a href="/listen/factory/{{ ft.id }}"><strong>{{ ft.data.title or ft.id }}</strong></a>{% if not ft.ok %} <span class="flag">refused</span>{% endif %}<div class="dim mono" style="font-size:11px">{{ ft.id }}</div></td>
+    <td>{{ src.project or '' }} {{ src.step or '' }}</td>
+    <td>{{ (ft.data.kind or '')|string|replace('_', ' ') }}</td>
+    <td style="font-size:13px">{{ (ft.data.waiting or [])|join(', ') if ft.data.waiting is iterable and ft.data.waiting is not string else '' }}</td>
     <td>{{ (ft.data.questions or [])|length }}</td></tr>
   {% endfor %}
 </table>

@@ -60,9 +60,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
 
     def page(request: Request, name: str, **ctx) -> HTMLResponse:
         ctx.setdefault("person", who(request))
-        ctx.setdefault("open_tickets", len(desk.open_tickets()) + len(
-            br.Bridge(settings.factory_desk_dir).open_tickets()
-            if settings.factory_desk_dir else []))
+        ctx.setdefault("open_tickets", len(desk.open_tickets()) + len(factory_tickets()))
         ctx.setdefault("simulated", getattr(desk.generator, "simulated", False))
         ctx.setdefault("generator_label", desk.generator_label)
         return templates.TemplateResponse(request, name, ctx)
@@ -223,10 +221,15 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
 
     # ----- Listen -----
 
-    factory = br.Bridge(settings.factory_desk_dir) if settings.factory_desk_dir else None
+    factory = br.Bridge(settings.listening_tickets_dir, settings.listening_answers_dir)
 
     def factory_tickets() -> list:
-        return factory.open_tickets() if factory else []
+        """The producer's listening tickets, found by a scan each time a page or the status
+        poll (every 2.5 s) asks."""
+        try:
+            return factory.open_tickets()
+        except OSError:
+            return []
 
     @app.get("/listen", response_class=HTMLResponse)
     def listen(request: Request):
@@ -235,67 +238,74 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
             return redirect
         return page(request, "listen.html", tickets=desk.open_tickets(), jobs=desk.jobs(),
                     factory=factory_tickets(),
-                    factory_down=bool(factory and not factory.reachable()),
-                    factory_dir=str(settings.factory_desk_dir or ""))
+                    factory_down=settings.listening_configured and not factory.reachable(),
+                    factory_dir=str(settings.listening_tickets_dir))
 
     @app.get("/listen/factory/{ftid}", response_class=HTMLResponse)
     def factory_ticket(request: Request, ftid: str, error: str = ""):
         p, redirect = need_person(request)
         if redirect:
             return redirect
-        if not factory:
-            return RedirectResponse("/listen", 303)
         try:
             t = factory.load(ftid, check_audio=True)
         except br.BridgeError:
             return RedirectResponse("/listen", 303)
         return page(request, "ticket_factory.html", t=t, error=error,
                     answered=factory.answered(ftid), types=br.QUESTION_TYPES,
-                    tags=br.CHANGE_TAGS)
+                    tags=br.CHANGE_TAGS, parse_time=br.parse_time,
+                    listen_mark=br.listen_mark)
 
     @app.post("/listen/factory/{ftid}")
     async def factory_submit(request: Request, ftid: str):
         p, redirect = need_person(request)
         if redirect:
             return redirect
-        if not factory:
-            return RedirectResponse("/listen", 303)
         form = await request.form()
         try:
             t = factory.load(ftid, check_audio=False)
-            answers = []
-            for q in t.data.get("questions", []):
-                qid, qtype = q["id"], q["type"]
-                if qtype == "tick_any":
-                    value = form.getlist(f"q_{qid}")
-                elif qtype == "tick_lines":
-                    value = [int(v) for v in form.getlist(f"q_{qid}")]
+            answers: dict[str, dict] = {}
+            for q in t.questions():
+                qid, qtype = q.get("id"), q.get("type")
+                choice = form.get(f"a_{qid}") or ""
+                if qtype == "pick_any" and choice != "change":
+                    value = form.getlist(f"pick_{qid}")
+                elif qtype == "note":
+                    value = form.get(f"text_{qid}", "")
                 else:
-                    value = form.get(f"q_{qid}") or None
-                a = {"question": qid, "value": value, "note": form.get(f"note_{qid}", "")}
+                    value = choice or None
+                a = {"answer": value, "note": form.get(f"note_{qid}", ""),
+                     "heard": _heard(form.get(f"heard_{qid}"))}
                 if value == "change":
-                    time_raw = (form.get(f"time_{qid}") or "").strip()
-                    a["change"] = {"tags": form.getlist(f"tags_{qid}"),
-                                   "text": form.get(f"text_{qid}", ""),
-                                   "time_s": float(time_raw) if time_raw else None}
-                answers.append(a)
-            path = factory.answer(ftid, p.name, p.role, answers)
-            desk.db.event(p.name, "factory ticket answered", None, ticket=ftid,
+                    a["change"] = {
+                        "tags": form.getlist(f"tags_{qid}"),
+                        "text": form.get(f"change_{qid}", ""),
+                        "time_marks": [m for m in (form.get(f"marks_{qid}") or "")
+                                       .replace(";", ",").split(",") if m.strip()]}
+                answers[qid] = a
+            path = factory.answer(ftid, form.get("ticket_sha256", ""), p.name, p.role,
+                                  answers, device=form.get("device", ""))
+            desk.db.event(p.name, "listening ticket answered", None, ticket=ftid,
                           answers_file=str(path))
-        except (br.BridgeError, ValueError) as e:
+        except br.BridgeError as e:
             return RedirectResponse(f"/listen/factory/{ftid}?error=" + quote(str(e)), 303)
         return RedirectResponse("/listen", 303)
 
+    def _heard(raw) -> list:
+        """The files the page says were really played, as a list of paths."""
+        try:
+            v = json.loads(raw or "[]")
+        except ValueError:
+            raise br.BridgeError("The page's record of what was played can't be read.")
+        return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+
     @app.get("/audio/factory/{ftid}")
     def factory_audio(ftid: str, f: str):
-        if not factory:
-            return Response(status_code=404)
+        """The ticket's WAV byte for byte: no re-encode, no gain."""
         try:
             path = factory.audio_file(ftid, f)
         except br.BridgeError as e:
             return Response(str(e), status_code=409)
-        return FileResponse(path, media_type="audio/flac" if path.suffix == ".flac"
-                            else "audio/wav")
+        return FileResponse(path, media_type="audio/wav")
 
     @app.get("/listen/{tid}", response_class=HTMLResponse)
     def ticket(request: Request, tid: int, error: str = ""):

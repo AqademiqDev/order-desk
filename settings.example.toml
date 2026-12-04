@@ -23,10 +23,16 @@ split_timeout_s = 7200
 # A split is refused when the data drive has less than this free (GB).
 min_free_gb = 5
 
-# --- Step 2: the factory's listening desk ---
-# The workshop's renders/_desk folder. Factory sessions drop tickets in its inbox/; Order Desk
-# writes the answers in its answers/ and nowhere else. On the producer's laptop (WSL):
-# factory_desk_dir = "//wsl.localhost/Ubuntu/home/<user>/stem-factory-dev/renders/_desk"
+# --- Listening tickets (the producer's LISTENING_TICKETS.md) ---
+# Factory sessions write tickets in the first folder; Order Desk writes answers in the second
+# and nowhere else. Names that start with a dot are ignored. Defaults: ~/listening/tickets and
+# ~/listening/answers on this machine. On the producer's laptop ~/listening is in WSL:
+# listening_tickets_dir = "//wsl.localhost/Ubuntu/home/<user>/listening/tickets"
+# listening_answers_dir = "//wsl.localhost/Ubuntu/home/<user>/listening/answers"
+# His fallback, inside the workshop:
+# listening_tickets_dir = "//wsl.localhost/Ubuntu/home/<user>/stem-factory-dev/renders/_tickets"
+
+# --- The factory workshop ---
 # The workshop itself, read only, for the catalogue of approved instruments.
 # factory_workshop_dir = "//wsl.localhost/Ubuntu/home/<user>/stem-factory-dev"
 

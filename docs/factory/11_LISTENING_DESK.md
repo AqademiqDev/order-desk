@@ -1,3 +1,5 @@
+> **Replaced (4 Dec 2026).** This format (`orderdesk.ticket/1`) is retired. Order Desk now reads the producer's listening tickets, LISTENING_TICKETS.md (`r13.listening-ticket/1` and `r13.listening-answers/1`). See REPLY_LISTENING_TICKETS.md. Kept for the record only: do not copy this file into the factory.
+
 # The listening desk
 
 **Proposed for the stem factory by Order Desk, step 2 stop 2 (3 Dec 2026).** The human copies

@@ -100,9 +100,25 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dll", required=True)
     ap.add_argument("--scene", required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out")
+    ap.add_argument("--load-only", action="store_true",
+                    help="load the default scene and print its calibration; render nothing")
     args = ap.parse_args()
     lib = load(args.dll)
+    if args.load_only:
+        core = open_scene(lib, args.scene)
+        try:
+            cal = Calibration()
+            check(lib, lib.prism_get_loudness_calibration(core, C.byref(cal)), "calibration")
+            print(json.dumps({"engine_version": lib.prism_version().decode(),
+                              "sample_rate": lib.prism_sample_rate(core),
+                              "measured_lufs": cal.measured_lufs, "gain_db": cal.gain_db,
+                              "silent": bool(cal.silent), "clamped": bool(cal.clamped),
+                              "peak_dbtp": cal.peak_dbtp,
+                              "headroom_limited": bool(cal.headroom_limited)}))
+        finally:
+            lib.prism_destroy(core)
+        return 0
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 

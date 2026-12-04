@@ -108,6 +108,30 @@ Then copy `build/release/tools/prism_sweep.exe` and `build/release-shared/core/p
 into `engine_dir`, with a `VERSION.txt` naming the prism-core commit. The check page shows that
 line with every result. Tests that need the engine are skipped without it.
 
+## The package (step 2, stop 5)
+
+A package is a factory delivery plus this order's Gemini loops, with one engine scene per
+zone. Set `factory_deliveries_dir` in the settings to pick the delivery from a list; it is the
+folder that holds the factory's `SHA256SUMS.txt` (or its `package/` folder).
+
+- A zone goes in only through an engine check that passed and whose four check mixes were
+  all passed by ear. The check must have recorded each stem's checksum.
+- The delivery is checked against its own `SHA256SUMS.txt` first. Each factory stem must be
+  the very file its check heard, and each Gemini loop must still be accepted, unchanged.
+- `factory/` is the delivery byte for byte. `gemini/<Zone>/` holds the loops.
+  `scenes.json` has one scene per zone, the factory stem first in each role, and
+  `exclude_origins: ["gemini"]` when the order has generative audio off.
+- Every scene is loaded in the engine twice before the package is kept: as packaged, and
+  with its Gemini files left out.
+- `record/` holds each zone's stem check, check mixes and who passed them, and
+  `record/package.json` pins the factory delivery stamp, the Order Desk commit and the
+  `prism_sweep` commit. `SHA256SUMS.txt` covers every file and is read back before the
+  `.part` folder takes its final name.
+- A package made from stand-in audio is marked `_TEST` in its name and its README.
+
+Packages are written to `data/packages/order-NNNN/<stamp>/`. Order Desk never sends a
+package. The producer does.
+
 ## Test it
 
 ```powershell
@@ -124,6 +148,7 @@ line with every result. Tests that need the engine are skipped without it.
 | `orderdesk/desk.py` | Runs orders, the lane's steps, tickets, the ledger and the job queue (one heavy job at a time). |
 | `orderdesk/lanes/` | The generator and splitter interfaces: the fake ones (stop 1), the stand-in generator (`local.py`), the Demucs splitter (`demucs_splitter.py`, which calls `demucs_runner.py` in the Demucs environment), and the Lyria generator (`lyria.py`, the only module that talks to the network). |
 | `orderdesk/engine.py`, `checks.py`, `engine_runner.py` | Engine checks: the zone's rules in plain words, the trial `scenes.json`, `prism_sweep --stem-check`, the calibration and check mixes through the engine's C ABI, and the Check mix ticket. |
+| `orderdesk/packaging.py` | The package: a factory delivery byte for byte plus accepted Gemini loops, `scenes.json`, the engine loads, the record, the pins and `SHA256SUMS.txt`, built only through passed, heard engine checks. |
 | `orderdesk/main.py`, `templates/` | The four screens: Orders, Gemini, Listen and Library. |
 | `tests/` | The pytest suite, including `test_rules.py`, which checks the code never deletes files, keeps the ledger append-only, and makes no network calls outside the Gemini lane. |
 

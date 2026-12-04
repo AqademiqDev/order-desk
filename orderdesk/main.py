@@ -20,6 +20,7 @@ from . import conform as cf
 from . import bridge as br
 from . import catalogue as cat
 from . import checks as ck
+from . import packaging as pk
 from . import sources as src
 from .sourcing import library_index
 from . import changes, intake, ledger, prompts
@@ -589,6 +590,72 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         if path is None or not path.exists():
             return Response(status_code=404)
         return FileResponse(path, media_type="audio/wav")
+
+    # ----- The package (step 2, stop 5) -----
+
+    @app.get("/orders/{oid}/package", response_class=HTMLResponse)
+    def package_page(request: Request, oid: int, delivery: str = "", error: str = ""):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        zones = None
+        if delivery:
+            try:
+                zones = desk.packages.zones(oid, Path(delivery))
+            except pk.PackageError as e:
+                error = error or str(e)
+        return page(request, "package_form.html", o=desk.order(oid),
+                    deliveries=desk.packages.deliveries(), delivery=delivery, zones=zones,
+                    error=error, packages=desk.packages.for_order(oid),
+                    deliveries_dir=str(settings.factory_deliveries_dir or ""),
+                    delivery_label=lambda d: pk.delivery_label(d, settings.factory_deliveries_dir))
+
+    @app.post("/orders/{oid}/package")
+    async def package_ask(request: Request, oid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        form = await request.form()
+        delivery = form.get("delivery", "")
+        zone_checks = {form[k]: int(form.get("check_" + k[5:]) or 0)
+                       for k in form.keys() if k.startswith("zone_")}
+        try:
+            pid = desk.packages.ask(p, oid, Path(delivery), zone_checks)
+        except (pk.PackageError, ck.CheckError, DeskError) as e:
+            return RedirectResponse(f"/orders/{oid}/package?delivery={quote(delivery)}&error="
+                                    + quote(str(e)), 303)
+        return RedirectResponse(f"/packages/{pid}", 303)
+
+    @app.get("/packages/{pid}", response_class=HTMLResponse)
+    def package_detail(request: Request, pid: int, verified: str = ""):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        try:
+            pkg = desk.packages.get(pid)
+        except pk.PackageError:
+            return RedirectResponse("/orders", 303)
+        readme = ""
+        folder = desk.abs(pkg["folder"]) if pkg["folder"] else None
+        if folder is not None and (folder / "README.txt").is_file():
+            readme = (folder / "README.txt").read_text(encoding="utf-8")
+        return page(request, "package.html", pkg=pkg, o=desk.order(pkg["order_id"]),
+                    folder=str(folder) if folder else "", readme=readme, verified=verified,
+                    job=next((j for j in desk.jobs() if j["kind"] == "package" and
+                              json.loads(j["payload_json"]).get("package_id") == pid), None))
+
+    @app.post("/packages/{pid}/verify")
+    def package_verify(request: Request, pid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        try:
+            problems = desk.packages.verify(pid)
+        except pk.PackageError as e:
+            problems = [str(e)]
+        text = ("Read back just now: every file matches its checksum, and nothing else is in "
+                "the folder." if not problems else "Read back just now: " + "; ".join(problems[:10]))
+        return RedirectResponse(f"/packages/{pid}?verified=" + quote(text), 303)
 
     @app.get("/catalogue", response_class=HTMLResponse)
     def catalogue_page(request: Request, q: str = "", status: str = ""):

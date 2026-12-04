@@ -30,7 +30,7 @@ from .lanes import lyria
 from .lanes.lyria import LyriaGenerator
 from .settings import REPO_ROOT, Person, Settings
 
-HEAVY_KINDS = {"split", "conform_take", "reconform", "engine_check"}  # One at a time on this laptop (plan section 10).
+HEAVY_KINDS = {"split", "conform_take", "reconform", "engine_check", "package"}  # One at a time on this laptop (plan section 10).
 # A file the browser is still streaming can't be moved on Windows: try again every 30 s, for
 # up to about 15 minutes.
 SET_ASIDE_ATTEMPTS = 30
@@ -58,6 +58,8 @@ class Desk:
         self.sourcing = Sourcing(self)
         from .checks import EngineChecks  # Engine checks (step 2, stop 4).
         self.checks = EngineChecks(self)
+        from .packaging import Packager  # The package (step 2, stop 5).
+        self.packages = Packager(self)
         # Resume: a job that was running when the app stopped runs again, except a
         # generation, which may already have been paid for: it is marked failed, not re-sent.
         self._fail_interrupted_generations()
@@ -891,6 +893,7 @@ class Desk:
         return {"generate": self._generate, "split": self._split,
                 "use_whole": self._use_whole, "conform_take": self._conform_take,
                 "reconform": self._reconform, "engine_check": self.checks.run,
+                "package": self.packages.run,
                 "set_aside": self._set_aside}[kind]
 
     def _claim(self, heavy: bool) -> dict | None:
@@ -994,6 +997,8 @@ class Desk:
             r = self.db.one("SELECT order_id FROM takes WHERE id=?", p["take_id"])
         elif "check_id" in p:
             r = self.db.one("SELECT order_id FROM engine_checks WHERE id=?", p["check_id"])
+        elif "package_id" in p:
+            r = self.db.one("SELECT order_id FROM packages WHERE id=?", p["package_id"])
         else:
             return None
         return r["order_id"] if r else None

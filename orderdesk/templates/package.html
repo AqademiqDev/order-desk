@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% set nav = 'orders' %}
+{% block title %}Package {{ pkg.id }}{% endblock %}
+{% block watch %}{{ '1' if pkg.status == 'queued' else '0' }}{% endblock %}
+{% block body %}
+<div class="dim"><a href="/orders/{{ o.id }}">{{ o.zone }}</a> · <a href="/orders/{{ o.id }}/package">Packages</a></div>
+<h1>Package {{ pkg.id }}{% if pkg.test %} <span class="flag">test package</span>{% endif %}</h1>
+<div class="dim">Asked {{ pkg.made_at[:16].replace('T', ' ') }} by {{ pkg.made_by }} · from <span class="mono" style="font-size:12px">{{ pkg.delivery_dir }}</span></div>
+{% if pkg.status == 'queued' %}
+<div class="card">{% if job and job.status == 'running' %}Building now: copying the delivery, loading each scene in the engine, reading every file back.{% else %}Waiting for the machine: one heavy job at a time.{% endif %} This page updates when it is done.</div>
+{% elif pkg.status == 'refused' %}
+<div class="notice bad">Not built: {{ pkg.error }}</div>
+{% elif pkg.status == 'failed' %}
+<div class="notice bad">The build stopped: {{ pkg.error }} What was written stays in its .part folder; nothing was kept as a package.</div>
+{% else %}
+{% set r = pkg.result %}
+<div class="notice">Built and read back: {{ r.files }} files, every one matching its checksum. Every scene loaded in the engine, also with its Gemini files taken away.</div>
+{% if verified %}<div class="notice {{ '' if verified.startswith('Read back just now: every') else 'bad' }}">{{ verified }}</div>{% endif %}
+<div class="card">
+  <label>Folder</label><span class="mono">{{ folder }}</span>
+  <div class="row" style="margin-top:8px">
+    <div><label>Factory delivery</label>{{ r.pins.factory_delivery.stamp or '-' }} <span class="dim">({{ r.pins.factory_delivery.files }} files)</span></div>
+    <div><label>Order Desk</label><span class="mono" style="font-size:12px">{{ r.pins.order_desk_commit[:12] }}{{ r.pins.order_desk_commit[40:] }}</span></div>
+    <div><label>prism_sweep</label><span class="mono" style="font-size:12px">{{ r.pins.prism_sweep_commits|map('truncate', 12, True, '')|join(', ') }}</span></div>
+    <div><label>Engine</label>{{ r.pins.engine_version }}</div>
+  </div>
+  <form method="post" action="/packages/{{ pkg.id }}/verify" style="margin-top:8px"><button class="quiet" type="submit">Read it back again</button></form>
+</div>
+<h2>Engine loads</h2>
+<table>
+  <tr><th>Scene</th><th>Sample rate</th><th>Neutral, before its gain (LUFS)</th><th>Gain (dB)</th><th>Loudest mood peak (dBTP)</th><th>Gain set by</th></tr>
+  {% for k, v in r.engine_loads.items() %}
+  <tr><td>{{ k }}</td><td class="mono">{{ v.sample_rate }} Hz</td><td class="mono">{{ '%.1f'|format(v.measured_lufs) }}</td><td class="mono">{{ '%+.1f'|format(v.gain_db) }}</td>
+    <td class="mono">{{ '%.1f'|format(v.peak_dbtp) if v.peak_dbtp is defined else '-' }}</td>
+    <td>{% if v.headroom_limited is not defined %}-{% elif v.headroom_limited %}the peak{% else %}the target{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% for z in r.scenes %}{% set a = r.engine_loads.get(z ~ ' as packaged') %}{% set f = r.engine_loads.get(z ~ ' factory only') %}
+{% if a and f and (f.gain_db - a.gain_db) >= 1.0 %}<p class="notice bad">{{ z }}: with its Gemini stems the engine sets the whole scene {{ '%.1f'|format(f.gain_db - a.gain_db) }} dB lower than with factory stems only{% if a.headroom_limited %}, because the loudest mood's peak sets the gain{% endif %}. Hear the check mixes at that level before sending.</p>{% endif %}
+{% endfor %}
+<h2>README.txt</h2>
+<pre class="card mono" style="font-size:12px;white-space:pre-wrap">{{ readme }}</pre>
+<p class="dim">Order Desk never sends a package. Send this folder yourself.</p>
+{% endif %}
+{% endblock %}

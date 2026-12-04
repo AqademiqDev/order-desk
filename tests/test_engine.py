@@ -86,7 +86,12 @@ def test_factory_names_give_default_roles():
     assert E.default_role("LNL_Z1_R2_movement_113s.wav") == "lead"
     # Accents have no default: the lead holds the movement, and a role plays one length.
     assert E.default_role("LNL_Z1_R5a_accent_131s.wav") is None
+    assert E.default_role("LNL_Z2_R5_accent_107s.wav") is None
     assert E.default_role("notes.wav") is None
+    # Other words: the role number decides (R2 pedal, R3 canopy, R6 rootdrone in LNL).
+    assert E.default_role("LNL_Z2_R2_pedal_139s.wav") == "lead"
+    assert E.default_role("LNL_Z3_R3_canopy_179s.wav") == "air"
+    assert E.default_role("LNL_Z3_R6_rootdrone_71s.wav") == "sub"
 
 
 def test_a_gemini_only_role_is_refused_in_plain_words():

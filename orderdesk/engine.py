@@ -38,11 +38,15 @@ STEM_CHECK_TIMEOUT_S = 1800.0
 RUNNER_TIMEOUT_S = 1800.0
 
 # The factory names its stems by a numbered role and a word (LNL_Z1_R1_pad_97s.wav). The
-# default map from the word to an engine role (decision 3: a default, changeable per stem).
-# Accents have no default: the lead already holds the movement, and a role plays one length.
+# default map to an engine role (decision 3: a default, changeable per stem) reads the word
+# first, then the number: R1 to R6 mean the same in every LNL zone (R1 pad, R2 the moving line,
+# R3 texture, R4 pulse, R6 foundation) while the words change (pedal, drone, canopy,
+# rootdrone). Accents (R5) have no default: the lead already holds R2, and a role plays one
+# length.
 FACTORY_WORDS = {"pad": "bed", "foundation": "sub", "texture": "air", "pulse": "pulse",
                  "movement": "lead"}
-_FACTORY_NAME = re.compile(r"_R(?P<num>\d+[a-z]?)_(?P<word>[a-z]+)", re.IGNORECASE)
+FACTORY_NUMBERS = {"1": "bed", "2": "lead", "3": "air", "4": "pulse", "6": "sub"}
+_FACTORY_NAME = re.compile(r"_R(?P<num>\d+)(?P<sub>[a-z]?)_(?P<word>[a-z]+)", re.IGNORECASE)
 
 
 class CheckRefused(Exception):
@@ -58,6 +62,8 @@ class Member:
     samples: int = 0
     sample_rate: int = 0
     channels: int = 0
+    sha256: str = ""         # the file as checked: the package refuses it if it changed since
+    ref: int | None = None   # the loop id, for a Gemini loop
 
     @property
     def seconds(self) -> float:
@@ -100,7 +106,13 @@ def factory_word(name: str) -> str:
 
 
 def default_role(name: str) -> str | None:
-    return FACTORY_WORDS.get(factory_word(name))
+    m = _FACTORY_NAME.search(name)
+    if not m:
+        return None
+    word = m.group("word").lower()
+    if word == "accent" or m.group("num") == "5":
+        return None
+    return FACTORY_WORDS.get(word) or FACTORY_NUMBERS.get(m.group("num"))
 
 
 def read_zone(zone_dir: Path) -> list[dict]:
@@ -312,6 +324,22 @@ def run_mixes(engine_dir: Path, scene: Path, out_dir: Path,
     if p.returncode != 0:
         last = err.splitlines()[-1] if err else f"exit code {p.returncode}"
         raise RuntimeError("The engine library could not render the check mixes: " + last)
+    return json.loads(p.stdout.decode("utf-8").strip().splitlines()[-1])
+
+
+def load_scene(engine_dir: Path, scene: Path, timeout: float = RUNNER_TIMEOUT_S) -> dict:
+    """Load a manifest's default scene in the engine library (its own process). Raises
+    CheckRefused with the engine's reason when the engine refuses it."""
+    lib = engine_dir / CORE_LIB
+    if not lib.is_file():
+        raise RuntimeError(f"{CORE_LIB} is not in {engine_dir}.")
+    runner = Path(__file__).with_name("engine_runner.py")
+    p = subprocess.run([sys.executable, "-I", str(runner), "--dll", str(lib), "--scene",
+                        str(scene), "--load-only"], capture_output=True, timeout=timeout)
+    if p.returncode != 0:
+        err = p.stderr.decode("utf-8", errors="replace").strip()
+        raise CheckRefused("The engine did not load it: " +
+                           (err.splitlines()[-1] if err else f"exit code {p.returncode}"))
     return json.loads(p.stdout.decode("utf-8").strip().splitlines()[-1])
 
 

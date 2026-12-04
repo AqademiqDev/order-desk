@@ -30,7 +30,7 @@
 <form method="post" action="/orders/{{ o.id }}/engine-check">
 <input type="hidden" name="zone" value="{{ zone }}">
 <h2>Factory stems</h2>
-<p class="dim" style="font-size:13px">Each stem's role comes from its name (pad to bed, foundation to sub, texture to air, pulse to pulse, movement to lead). Change it here. Accents have no role by default: a role plays one length, and the lead already holds the movement.</p>
+<p class="dim" style="font-size:13px">Each stem's role comes from its name: the word (pad to bed, foundation to sub, texture to air, pulse to pulse, movement to lead), or else the role number (R1 bed, R2 lead, R3 air, R4 pulse, R6 sub). Change it here. Accents (R5) have no role by default: a role plays one length, and the lead already holds R2.</p>
 <table>
   <tr><th>Stem</th><th>Length</th><th>Format</th><th>Role in the engine</th></tr>
   {% for s in form.factory %}

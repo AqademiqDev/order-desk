@@ -8,10 +8,12 @@ time. Order Desk records both and changes nothing in the delivery or the engine.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict
 from pathlib import Path
 
 from . import engine as E
+from .conform import sha256_file
 from .db import now
 
 CHECKS_SCHEMA = """
@@ -99,7 +101,8 @@ class EngineChecks:
             if name not in names:
                 raise CheckError(f"{name} is not in {zone_dir.name}.")
             samples, rate, channels = E.describe(names[name])
-            out.append(E.Member(role, str(names[name]), "factory", name, samples, rate, channels))
+            out.append(E.Member(role, str(names[name]), "factory", name, samples, rate, channels,
+                                sha256_file(names[name])))
         used = [lid for lid, on in gemini.items() if on]
         if used and not o["generative_on"]:
             raise CheckError("This order has generative audio off, so its zones hold no "
@@ -110,9 +113,13 @@ class EngineChecks:
             if lp is None:
                 raise CheckError(f"Loop {lid} is not an accepted loop of this order.")
             path = self.desk.abs(lp["path"])
+            if sha256_file(path) != lp["sha256"]:
+                raise CheckError(f"Loop {lid}'s file changed since it was accepted, so it is "
+                                 f"left out of checks and packages.")
             samples, rate, channels = E.describe(path)
             out.append(E.Member(lp["role"], str(path), "gemini",
-                                f"Gemini loop {lid} ({path.name})", samples, rate, channels))
+                                f"Gemini loop {lid} ({path.name})", samples, rate, channels,
+                                lp["sha256"], lid))
         return out
 
     def ask(self, person, oid: int, zone_dir: Path, factory_roles: dict[str, str | None],
@@ -177,7 +184,8 @@ class EngineChecks:
                   "engine": eng,
                   "calibration_sentences": E.calibration_sentences(
                       eng["calibration"], eng["profile"]["target_lufs"]),
-                  "engine_build": _engine_build(self.engine_dir)}
+                  "engine_build": _engine_build(self.engine_dir),
+                  "sweep_commit": _sweep_commit(sc.report)}
         with self.db.conn() as c:
             c.execute("UPDATE engine_checks SET status='done', passed=?, result_json=?,"
                       " finished_at=? WHERE id=?",
@@ -209,6 +217,22 @@ class EngineChecks:
                          f"failed")
         return d
 
+    def eligible(self, c: dict) -> str:
+        """Why a check can't go into a package, or "" when it can."""
+        if c["status"] != "done":
+            return {"queued": "it has not run yet", "refused": "the engine refused the zone",
+                    "failed": "it could not run"}.get(c["status"], c["status"])
+        if not c["passed"]:
+            return "the readiness balance failed"
+        if not c["mixes"]:
+            return "its check mixes have not been heard"
+        failed = [MIXES[n] for n, m in c["mixes"].items() if m["verdict"] != "pass"]
+        if failed:
+            return "a check mix failed by ear (" + "; ".join(failed) + ")"
+        if any(not m.get("sha256") for m in c["members"]):
+            return "it was made before checks recorded each stem's checksum: run it again"
+        return ""
+
     def mix_file(self, check_id: int, name: str) -> Path | None:
         d = self.get(check_id)
         if name not in MIXES or not d["result"]:
@@ -238,6 +262,11 @@ class EngineChecks:
                       (json.dumps(mixes), t["ref_id"]))
             self.desk._event(c, person, "check mixes heard", t["order_id"], check=t["ref_id"],
                              **{n: m["verdict"] for n, m in mixes.items()})
+
+
+def _sweep_commit(report: str) -> str:
+    m = re.search(r"commit ([0-9a-f]{7,40})( \(dirty\))?", report)
+    return (m.group(1) + (" dirty" if m.group(2) else "")) if m else ""
 
 
 def _engine_build(engine_dir: Path) -> str:

@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% set nav = 'orders' %}
+{% block title %}Package{% endblock %}
+{% block body %}
+<div class="dim"><a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
+<h1>Package</h1>
+<p class="dim">A factory delivery, byte for byte, plus this order's Gemini loops, with one engine scene per zone. A zone goes in through an engine check that passed and whose four check mixes were all passed by ear. The delivery is checked against its own SHA256SUMS.txt first, and the package is kept only when every file reads back and every scene loads in the engine. Order Desk never sends it: the producer does.</p>
+{% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
+
+<form method="get" action="/orders/{{ o.id }}/package" class="card">
+  <label>Factory delivery</label>
+  <div style="display:flex;gap:8px">
+    {% if deliveries %}
+    <select name="delivery" style="flex:1">
+      {% for d in deliveries %}<option value="{{ d }}" {{ 'selected' if d|string == delivery }}>{{ delivery_label(d) }}</option>{% endfor %}
+    </select>
+    {% else %}
+    <input type="text" name="delivery" value="{{ delivery }}" style="flex:1" placeholder="the folder with the factory's SHA256SUMS.txt">
+    {% endif %}
+    <button class="quiet" type="submit">Show its zones</button>
+  </div>
+  {% if not deliveries %}<div class="dim" style="font-size:12px;margin-top:4px">{% if deliveries_dir %}No deliveries found under <span class="mono">{{ deliveries_dir }}</span>.{% else %}Set <span class="mono">factory_deliveries_dir</span> in the settings to pick from a list.{% endif %}</div>{% endif %}
+</form>
+
+{% if zones is not none %}
+<form method="post" action="/orders/{{ o.id }}/package">
+<input type="hidden" name="delivery" value="{{ delivery }}">
+<h2>Scenes</h2>
+<table>
+  <tr><th>Zone</th><th>Engine check</th><th>Checks that can't go in</th></tr>
+  {% for z in zones %}
+  <tr><td><strong>{{ z.zone }}</strong><input type="hidden" name="zone_{{ loop.index }}" value="{{ z.zone }}"></td>
+    <td>{% if z.ready %}
+      <select name="check_{{ loop.index }}">
+        {% for c in z.ready %}<option value="{{ c.id }}">Check {{ c.id }}: {{ c.members|length }} stems, {{ c.members|selectattr('origin', 'equalto', 'gemini')|list|length }} Gemini</option>{% endfor %}
+        <option value="">leave this zone out</option>
+      </select>
+      {% else %}<span class="dim">No check ready: <a href="/orders/{{ o.id }}/engine-check?zone={{ (delivery ~ '/' ~ z.zone)|urlencode }}">check this zone</a></span><input type="hidden" name="check_{{ loop.index }}" value="">{% endif %}</td>
+    <td style="font-size:13px">{% for c in z.checks if c.why_not %}<div><a href="/checks/{{ c.id }}">Check {{ c.id }}</a>: {{ c.why_not }}</div>{% endfor %}</td></tr>
+  {% endfor %}
+</table>
+<p><button type="submit">Build the package</button> <span class="dim" style="font-size:13px">A heavy job: it copies the delivery and loads every scene in the engine.</span></p>
+</form>
+{% endif %}
+
+{% if packages %}
+<h2>Packages of this order</h2>
+<table>
+  <tr><th>Package</th><th>Delivery</th><th>Scenes</th><th>Status</th><th>Made</th></tr>
+  {% for p in packages %}
+  <tr><td><a href="/packages/{{ p.id }}"><strong>Package {{ p.id }}</strong></a>{% if p.test %} <span class="flag">test</span>{% endif %}</td>
+    <td class="mono" style="font-size:12px">{{ p.delivery_dir.replace('\\', '/').split('/')[-1] }}</td>
+    <td>{{ p.zones.keys()|join(', ') }}</td>
+    <td>{{ p.status }}</td>
+    <td class="dim">{{ p.made_at[:16].replace('T', ' ') }} by {{ p.made_by }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

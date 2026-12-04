@@ -6,8 +6,20 @@
 <div class="dim"><a href="/listen">Listen</a> · from the factory · {{ src.project or '' }} {{ src.step or '' }} · {{ (t.data.kind or '')|string|replace('_', ' ') }} · <span class="mono" style="font-size:12px">{{ t.id }}</span></div>
 <h1>{{ t.data.title or t.id }}</h1>
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
-{% if answered %}<div class="notice">This ticket is already answered. The session reads the answers when the producer says "answers ready: {{ t.id }}".</div>{% endif %}
-{% if not t.ok %}
+{% if record %}
+{% set prompts = {} %}{% for q in (t.data.questions or []) if q is mapping %}{% set _ = prompts.update({q.id: q.prompt}) %}{% endfor %}
+<div class="notice">Answered by {{ record.answered_by }} ({{ record.role }}) at {{ (record.answered_at or '')[:16].replace('T', ' ') }}{% if record.device %}, on {{ record.device }}{% endif %}. The session reads the answers when the producer says "answers ready: {{ t.id }}".</div>
+{% if unheard %}<div class="notice bad" id="unheard-flag"><strong>Answered without listening: {{ unheard|join(', ') }}.</strong> No file was played for {{ 'this question' if unheard|length == 1 else 'these questions' }}. The answers file shows it as an empty heard list.</div>{% endif %}
+<table>
+  <tr><th>Question</th><th>Answer</th><th>Note</th><th>Played</th></tr>
+  {% for a in record.answers or [] %}
+  <tr><td><strong>{{ a.id }}</strong> {{ prompts.get(a.id, '') }}</td>
+    <td>{{ a.answer|join(', ') if a.answer is iterable and a.answer is not string else a.answer }}{% if a.change %}<div class="dim" style="font-size:12px">{{ (a.change.tags or [])|join(', ') }}{% if a.change.text %}: {{ a.change.text }}{% endif %}{% if a.change.time_marks %} (at {{ a.change.time_marks|join(', ') }}){% endif %}</div>{% endif %}</td>
+    <td>{{ a.note }}</td>
+    <td style="font-size:13px">{% if a.id in unheard %}<span class="flag">answered without listening</span>{% else %}{{ (a.heard or [])|map(attribute='file')|map('replace', 'audio/', '')|join(', ') or '-' }}{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% elif not t.ok %}
 <div class="notice bad"><strong>This ticket is refused.</strong> Nothing in it is played or answered. The session must write a new ticket.<ul>{% for e in t.errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
 {% else %}
 {% if t.data.notes %}<div class="card"><label>How to listen</label><div style="white-space:pre-wrap">{{ t.data.notes }}</div></div>{% endif %}
@@ -90,6 +102,7 @@
   {% if q.type != 'note' %}<label>Note (kept word for word)</label><input type="text" name="note_{{ qid }}" style="width:100%">{% endif %}
   <input type="hidden" name="heard_{{ qid }}" value="[]">
   {% if q.files %}<div class="dim" style="font-size:12px;margin-top:4px">Played: <span id="heard_txt_{{ qid }}">nothing yet</span></div>{% endif %}
+  {% if q.files %}<div class="notice warn" id="nolisten_{{ qid }}" hidden style="margin-top:6px">Answered without listening: no file has been played for {{ qid }}. You can still send; the answers file will show it as not heard.</div>{% endif %}
 </div>
 {% endfor %}
 {% if not answered %}

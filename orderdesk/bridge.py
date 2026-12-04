@@ -338,6 +338,42 @@ class Bridge:
         except OSError:
             return False
 
+    def read_answers(self, ticket_id: str) -> dict | None:
+        """The answers file as written, or None if there is none (or it can't be read)."""
+        try:
+            return json.loads(self.answers_path(ticket_id).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def answered_tickets(self, limit: int = 10) -> list[dict]:
+        """The latest answers files, newest first, each with the questions answered without
+        listening. Read only; old answers stay until a person moves them."""
+        try:
+            files = [p for p in self.answers.glob("*.json") if not p.name.startswith(".")]
+        except OSError:
+            return []
+        out = []
+        for p in files:
+            try:
+                rec = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(rec, dict):
+                continue
+            tid = p.stem
+            data = self._ticket_data(tid)
+            title = data.get("title", "") if isinstance(data, dict) else ""
+            out.append({"id": tid, "title": title, "record": rec,
+                        "unheard": unheard(rec, data)})
+        out.sort(key=lambda x: str(x["record"].get("answered_at", "")), reverse=True)
+        return out[:limit]
+
+    def _ticket_data(self, ticket_id: str) -> dict | None:
+        try:
+            return json.loads((self.tickets / ticket_id / "ticket.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            return None
+
     def load(self, ticket_id: str, check_audio: bool = True) -> Ticket:
         if not SAFE_NAME.match(ticket_id):
             raise BridgeError("No such ticket.")
@@ -456,6 +492,17 @@ class Bridge:
                 os.fsync(f.fileno())
             os.replace(tmp, final)
         return final
+
+
+def unheard(record: dict, ticket: dict | None = None) -> list[str]:
+    """The questions answered without listening: heard is empty although the question had
+    files to play. heard: [] in the answers file is the signal; nothing is added to it."""
+    no_files = set()
+    if isinstance(ticket, dict):
+        no_files = {q.get("id") for q in ticket.get("questions", []) or []
+                    if isinstance(q, dict) and not q.get("files")}
+    return [a.get("id") for a in record.get("answers", []) or []
+            if isinstance(a, dict) and not a.get("heard") and a.get("id") not in no_files]
 
 
 def _check_answer(t: Ticket, q: dict, a: dict) -> dict:

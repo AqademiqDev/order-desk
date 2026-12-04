@@ -237,7 +237,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         if redirect:
             return redirect
         return page(request, "listen.html", tickets=desk.open_tickets(), jobs=desk.jobs(),
-                    factory=factory_tickets(),
+                    factory=factory_tickets(), factory_answered=factory.answered_tickets(),
                     factory_down=settings.listening_configured and not factory.reachable(),
                     factory_dir=str(settings.listening_tickets_dir))
 
@@ -250,8 +250,11 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
             t = factory.load(ftid, check_audio=True)
         except br.BridgeError:
             return RedirectResponse("/listen", 303)
+        record = factory.read_answers(ftid)
         return page(request, "ticket_factory.html", t=t, error=error,
-                    answered=factory.answered(ftid), types=br.QUESTION_TYPES,
+                    answered=factory.answered(ftid), record=record,
+                    unheard=br.unheard(record, t.data) if record else [],
+                    types=br.QUESTION_TYPES,
                     tags=br.CHANGE_TAGS, parse_time=br.parse_time,
                     listen_mark=br.listen_mark)
 
@@ -288,7 +291,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
                           answers_file=str(path))
         except br.BridgeError as e:
             return RedirectResponse(f"/listen/factory/{ftid}?error=" + quote(str(e)), 303)
-        return RedirectResponse("/listen", 303)
+        return RedirectResponse(f"/listen/factory/{ftid}", 303)  # the answers as written
 
     def _heard(raw) -> list:
         """The files the page says were really played, as a list of paths."""

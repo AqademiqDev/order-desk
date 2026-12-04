@@ -13,6 +13,7 @@
     if (input) input.value = JSON.stringify(heard[qid]);
     const txt = document.getElementById("heard_txt_" + qid);
     if (txt) txt.textContent = heard[qid].map(r => r.split("/").pop()).join(", ");
+    warn(qid);
   }
 
   // The plain players: a file counts as heard once it starts playing.
@@ -105,12 +106,25 @@
       if (d) d.open = true;
     }));
 
-  // A reminder, not a rule: the person decides.
-  form.addEventListener("submit", e => {
-    const missing = [...form.querySelectorAll("[data-qcard]")]
-      .filter(c => c.dataset.hasfiles === "1" && !(heard[c.dataset.qcard] || []).length)
-      .map(c => c.dataset.qcard);
-    if (missing.length && !confirm("Nothing played yet for " + missing.join(", ")
-                                   + ". Send the answers anyway?")) e.preventDefault();
+  // Answered without listening: a plain warning beside the question, never a block.
+  function answeredQ(card) {
+    return [...card.querySelectorAll("input[type=radio], input[type=checkbox]")]
+      .some(i => i.checked && /^(a|pick)_/.test(i.name)) ||
+      [...card.querySelectorAll("textarea")].some(x => x.value.trim());
+  }
+  function warn(qid) {
+    const card = form.querySelector('[data-qcard="' + qid + '"]');
+    const box = document.getElementById("nolisten_" + qid);
+    if (!card || !box || (!touched.has(qid) && !sending)) return;
+    box.hidden = !(answeredQ(card) && !(heard[qid] || []).length);
+  }
+  const qids = [...form.querySelectorAll("[data-qcard]")].map(c => c.dataset.qcard);
+  let sending = false;
+  const warnAll = () => { sending = true; qids.forEach(warn); };
+  const touched = new Set();  // a suggested default alone is not flagged until submit
+  form.addEventListener("change", e => {
+    const card = e.target.closest("[data-qcard]");
+    if (card) { touched.add(card.dataset.qcard); warn(card.dataset.qcard); }
   });
+  form.addEventListener("submit", warnAll);  // shown as it is sent; the submit goes on
 })();

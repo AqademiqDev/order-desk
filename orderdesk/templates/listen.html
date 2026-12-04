@@ -24,6 +24,20 @@
     <td>{{ (ft.data.questions or [])|length }}</td></tr>
   {% endfor %}
 </table>
+{% endif %}
+{% if factory_answered %}
+<h2>Factory tickets answered</h2>
+<table>
+  <tr><th>Ticket</th><th>Answered by</th><th>When</th><th></th></tr>
+  {% for fa in factory_answered %}
+  <tr><td><a href="/listen/factory/{{ fa.id }}">{{ fa.title or fa.id }}</a><div class="dim mono" style="font-size:11px">{{ fa.id }}</div></td>
+    <td>{{ fa.record.answered_by }} <span class="dim">({{ fa.record.role }})</span></td>
+    <td class="dim">{{ (fa.record.answered_at or '')|string|replace('T', ' ')|truncate(16, True, '', 0) }}</td>
+    <td>{% if fa.unheard %}<span class="flag">answered without listening: {{ fa.unheard|join(', ') }}</span>{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% if factory or factory_answered %}
 <h2>From Order Desk</h2>
 {% endif %}
 {% if tickets %}

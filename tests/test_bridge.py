@@ -291,11 +291,16 @@ def test_a_person_answers_his_section_8_ticket_on_the_desk(tmp_path, tickets, an
             "heard_q1": '["audio/HOST_pad_seed2.wav"]',
             "a_q2": "-22 LUFS", "heard_q2": '["audio/HOST_pad_levels.wav"]'},
             follow_redirects=False)
-        assert r.status_code == 303 and r.headers["location"] == "/listen", r.headers
+        assert r.status_code == 303 and r.headers["location"] == f"/listen/factory/{TID}"
         # Order Desk wrote one file in the answers folder and touched nothing else.
         assert tree(tickets) == before
         assert sorted(p.name for p in answers.iterdir()) == [f"{TID}.json"]
-        assert "From the factory" not in c.get("/listen").text
+        listen = c.get("/listen").text
+        assert "From the factory" not in listen and "Factory tickets answered" in listen
+        assert "answered without listening" not in listen  # Both questions were played.
+        done = c.get(f"/listen/factory/{TID}").text
+        assert "Answered by Ridhwan (producer)" in done and "Answered without listening" not in done
+        assert "Send the answers" not in done
         again = c.post(f"/listen/factory/{TID}", data={"ticket_sha256": shown(tickets)},
                        follow_redirects=False)
         assert "already%20answered" in again.headers["location"]
@@ -325,7 +330,7 @@ def test_an_operator_may_answer_every_type(tmp_path, tickets, answers):
             "a_q4": "fail", "note_q4": "a tick at 0:02", "a_q5": "toss",
             "text_q6": "the mix is quiet", "heard_q4": '["audio/pad_R1.wav"]'},
             follow_redirects=False)
-        assert r.headers["location"] == "/listen", r.headers
+        assert r.headers["location"] == f"/listen/factory/{tid}", r.headers
     rec = json.loads((answers / f"{tid}.json").read_text(encoding="utf-8"))
     check_answers_schema(rec, data(tickets, tid))
     assert rec["role"] == "operator" and rec["answered_by"] == "Operator"
@@ -381,3 +386,37 @@ def test_folders_are_settings_with_his_defaults(tmp_path, tickets, answers):
     with TestClient(app_for(tmp_path, tmp_path / "no-wsl" / "t", answers)) as c:
         c.post("/person", data={"name": "Ridhwan", "next": "/orders"})
         assert "isn't reachable" in c.get("/listen").text
+
+
+def test_answered_without_listening_is_flagged_not_blocked(tmp_path, tickets, answers):
+    """heard: [] in his file is the signal: nothing is added to his schema. Order Desk shows it
+    beside the question while answering, on the answered ticket and in the Listen list. A note
+    question with no files is never flagged."""
+    tid = fake.write(tickets, "lnl-brio-b7-20261204-1800-1", "all_types")
+    with TestClient(app_for(tmp_path, tickets, answers)) as c:
+        c.post("/person", data={"name": "Operator", "next": "/orders"})
+        page = c.get(f"/listen/factory/{tid}").text
+        # Beside each question with files, a warning the page shows when it is answered with
+        # nothing played; never for the note question, which has nothing to play.
+        for q in ("q1", "q2", "q3", "q4", "q5"):
+            assert f'id="nolisten_{q}" hidden' in page, q
+        assert 'id="nolisten_q6"' not in page
+        assert "Answered without listening: no file has been played for q2" in page
+        js = c.get("/static/listening.js").text
+        assert 'form.addEventListener("submit", warnAll)' in js and "preventDefault" not in js
+        r = c.post(f"/listen/factory/{tid}", data={
+            "ticket_sha256": shown(tickets, tid), "a_q1": "seed 1", "a_q2": "-22 LUFS",
+            "a_q4": "pass", "a_q5": "keep", "text_q6": "fine",
+            "heard_q1": '["audio/HOST_pad_seed1.wav"]', "heard_q4": '["audio/pad_R1.wav"]',
+            "heard_q5": '["audio/pulse_R4.wav"]'}, follow_redirects=False)
+        assert r.headers["location"] == f"/listen/factory/{tid}"  # Sent: not blocked.
+        done = c.get(f"/listen/factory/{tid}").text
+        assert "Answered without listening: q2, q3." in done
+        assert done.count('<span class="flag">answered without listening</span>') == 2
+        listen = c.get("/listen").text
+        assert "answered without listening: q2, q3" in listen
+    rec = json.loads((answers / f"{tid}.json").read_text(encoding="utf-8"))
+    check_answers_schema(rec, data(tickets, tid))  # His schema, nothing added.
+    assert {a["id"]: a["heard"] for a in rec["answers"]}["q2"] == []
+    assert br.unheard(rec, data(tickets, tid)) == ["q2", "q3"]
+    assert br.unheard(rec) == ["q2", "q3", "q6"]  # Without the ticket, q6 can't be told apart.

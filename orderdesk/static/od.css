@@ -273,6 +273,12 @@ details[open] > :not(summary) { animation: rise .3s var(--ease) both; }
 .choice.seg label.tone-go:has(input:checked), .choice.seg label.tone-change:has(input:checked) {
   color: var(--on-signal); }
 .choice.seg label.tone-stop:has(input:checked) { color: #FCFAF7; }
+.choice.seg label:has(input:checked) .dim { color: inherit; opacity: .75; }
+/* ticked by the page, not yet by the person: an outline, not a fill */
+.choice.seg.only-suggested .cap.on { background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-muted); }
+.choice.seg.only-suggested label:has(input:checked) { color: var(--text-strong); }
+.choice.chips.only-suggested label:has(input:checked) { background: transparent; border-style: dashed; }
 /* a choice of many: chips that light up */
 .choice.chips { gap: 6px; }
 .choice.chips label { position: relative; margin: 0; padding: 5px 12px; border: 1px solid var(--line-strong);

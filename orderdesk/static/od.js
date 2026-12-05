@@ -283,13 +283,43 @@
     const label = count.dataset.word || "decided";
     count.innerHTML = '<span class="meter"><i></i></span><span class="n"></span>';
     const meter = $(".meter i", count), n = $(".n", count);
+    // A choice ticked by the page (a suggested answer) is not a decision: a group counts once
+    // the person clicks a choice in it (the suggested one too), or ticks a pick in that question.
+    const touched = new Set();
+    const checked = nm => form.querySelector(`input[type=radio][name="${CSS.escape(nm)}"]:checked`);
     const paint = () => {
-      const done = names.filter(nm => form.querySelector(`input[type=radio][name="${CSS.escape(nm)}"]:checked`)).length;
-      n.textContent = `${done} of ${names.length} ${label}`;
+      const picked = names.filter(nm => checked(nm));
+      const done = picked.filter(nm => touched.has(nm) || !checked(nm).defaultChecked).length;
+      const only = picked.length - done;
+      picked.forEach(nm => {
+        const box = checked(nm).closest(".choice");
+        if (box) box.classList.toggle("only-suggested", !(touched.has(nm) || !checked(nm).defaultChecked));
+      });
+      // pick-any: the pre-ticked picks stay outlined until the person clicks in that question
+      $$("[data-qcard]", form).forEach(card => {
+        const picks = $$("input[type=checkbox][name^=pick_]", card);
+        if (!picks.length) return;
+        const mine = $$("input[type=radio]", card).some(r => touched.has(r.name));
+        picks[0].closest(".choice").classList.toggle("only-suggested",
+          !mine && picks.some(c => c.defaultChecked));
+      });
+      n.textContent = `${done} of ${names.length} ${label}` + (only ? ` · ${only} only suggested` : "");
       meter.style.width = (100 * done / names.length) + "%";
       bar.classList.toggle("all", done === names.length);
     };
-    form.addEventListener("change", paint);
+    const touch = e => {
+      const el = e.target;
+      // only a click on a choice counts; typing a note does not choose anything
+      if (!(el instanceof HTMLInputElement) || (el.type !== "radio" && el.type !== "checkbox")) return;
+      if (el.type === "radio") touched.add(el.name);
+      // ticking picks in a pick-any question decides its "These picks" answer
+      const card = el.closest("[data-qcard]");
+      if (card && el.type === "checkbox" && el.name.startsWith("pick_"))
+        $$("input[type=radio]", card).forEach(r => touched.add(r.name));
+      paint();
+    };
+    form.addEventListener("click", touch);   // clicking the suggested answer itself fires no change
+    form.addEventListener("change", touch);
     paint();
   });
 

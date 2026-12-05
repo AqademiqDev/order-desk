@@ -3,14 +3,28 @@
 {% block title %}{{ o.zone }}{% endblock %}
 {% block watch %}1{% endblock %}
 {% block body %}
-<div class="dim">Order {{ o.id }} · created {{ o.created_at[:16].replace('T',' ') }} by {{ o.created_by }}</div>
-<div style="display:flex;align-items:center;justify-content:space-between">
+<div class="kicker"><a href="/orders">Orders</a> · Order {{ o.id }} · created {{ o.created_at[:16].replace('T',' ') }} by {{ o.created_by }}</div>
+<div class="page-head">
   <h1>{{ o.zone }}</h1>
-  <span><a class="button quiet" href="/orders/{{ o.id }}/sources">Recorded sounds</a>
+  <span class="actions"><a class="button quiet" href="/orders/{{ o.id }}/sources">Recorded sounds</a>
   <a class="button quiet" href="/orders/{{ o.id }}/engine-check">Engine check</a>
   <a class="button quiet" href="/orders/{{ o.id }}/package">Package</a>
-  {% if o.generative_on %}<a class="button" href="/orders/{{ o.id }}/gemini">Gemini takes</a>
+  {% if o.generative_on %}<a class="button quiet" href="/orders/{{ o.id }}/gemini">Gemini takes</a>
   {% else %}<span class="pill">Generative audio off: the Gemini lane is closed</span>{% endif %}</span>
+</div>
+
+<ol class="path" aria-label="Where this order is">
+  {% for s in steps %}
+  <li class="{{ s.state }}"><a href="{{ s.href }}">
+    <span class="n"><span class="dot"></span>{{ loop.index }} · {{ {'done': 'done', 'now': 'to do', 'wait': 'working', 'later': 'later', 'skip': 'skipped', 'optional': 'if needed'}[s.state] }}</span>
+    <span class="name">{{ s.name }}</span><span class="detail">{{ s.detail }}</span></a></li>
+  {% endfor %}
+</ol>
+<div class="next{{ ' idle' if not next_step.href }}">
+  <div><div class="kicker">Next</div>
+    <div class="title">{{ next_step.title }}</div>
+    <p class="why">{{ next_step.detail }}</p></div>
+  {% if next_step.href %}<a class="button arrow" href="{{ next_step.href }}">{{ next_step.button }}</a>{% endif %}
 </div>
 <div class="card">
   <div class="row">
@@ -28,7 +42,6 @@
   </div>
 </div>
 {% if warnings %}<div class="notice warn"><ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>{% endif %}
-{% if tickets %}<div class="notice">{{ tickets|length }} listening ticket{{ 's' if tickets|length != 1 }} waiting. <a href="/listen">Open Listen</a></div>{% endif %}
 
 <h2>Stem cards</h2>
 <table>

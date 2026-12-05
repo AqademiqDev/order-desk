@@ -1,0 +1,8 @@
+{% if steps %}
+<ol class="path compact" aria-label="Where this order is">
+  {% for s in steps %}
+  <li class="{{ s.state }}{{ ' here' if s.key == here }}"><a href="{{ s.href }}" title="{{ s.detail }}">
+    <span class="n"><span class="dot"></span>{{ loop.index }}</span><span class="name">{{ s.name }}</span></a></li>
+  {% endfor %}
+</ol>
+{% endif %}

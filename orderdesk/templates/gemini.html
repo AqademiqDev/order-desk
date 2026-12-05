@@ -2,7 +2,8 @@
 {% set nav = 'orders' %}
 {% block title %}Gemini · {{ o.zone }}{% endblock %}
 {% block body %}
-<div class="dim"><a href="/orders/{{ o.id }}">{{ o.zone }}</a> · Gemini lane</div>
+<div class="kicker"><a href="/orders">Orders</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a> · Gemini lane</div>
+{% set here = "gemini" %}{% include "_path.html" %}
 <h1>Gemini takes</h1>
 {% if errors %}<div class="notice bad"><strong>Not sent.</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
 {% if not simulated %}

@@ -3,7 +3,8 @@
 {% block title %}Engine check {{ c.id }}{% endblock %}
 {% block watch %}{{ '1' if c.status == 'queued' else '0' }}{% endblock %}
 {% block body %}
-<div class="dim"><a href="/orders/{{ o.id }}">{{ o.zone }}</a> · <a href="/orders/{{ o.id }}/engine-check">Engine checks</a></div>
+<div class="kicker"><a href="/orders">Orders</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a> · <a href="/orders/{{ o.id }}/engine-check">Engine checks</a></div>
+{% set here = "check" %}{% include "_path.html" %}
 <h1>Engine check {{ c.id }}: {{ c.zone_name }}</h1>
 <div class="dim">Asked {{ c.asked_at[:16].replace('T', ' ') }} by {{ c.asked_by }} · <span class="mono" style="font-size:12px">{{ c.zone_dir }}</span></div>
 {% if c.status == 'queued' %}

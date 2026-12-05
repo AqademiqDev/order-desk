@@ -3,11 +3,13 @@
 <head>
   <meta charset="utf-8">
   <title>{% block title %}Order Desk{% endblock %} · Order Desk</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#140E0B">
   <link rel="stylesheet" href="/static/od.css">
 </head>
 <body data-watch="{% block watch %}0{% endblock %}">
 <header>
-  <span class="brand">Order Desk</span>
+  <a class="brand" href="/orders" aria-label="R13 Labs Order Desk, all orders"><span class="r13" aria-hidden="true">R<b>13</b> Labs</span><span class="desk">Order Desk</span></a>
   {% if person %}
   <nav>
     <a href="/orders" class="{{ 'on' if nav == 'orders' }}">Orders</a>

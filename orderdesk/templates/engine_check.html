@@ -2,7 +2,8 @@
 {% set nav = 'orders' %}
 {% block title %}Engine check{% endblock %}
 {% block body %}
-<div class="dim"><a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
+<div class="kicker"><a href="/orders">Orders</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
+{% set here = "check" %}{% include "_path.html" %}
 <h1>Engine check</h1>
 <p class="dim">Puts a factory zone and this order's accepted Gemini loops into the Prism engine, the way the package will: checks the readiness balance on every pool combination, reads the engine's level calibration, and renders four check mixes for you to hear. Read only: nothing in the delivery changes.</p>
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}

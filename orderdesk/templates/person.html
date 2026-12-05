@@ -1,15 +1,19 @@
 {% extends "base.html" %}
 {% block title %}Who is listening{% endblock %}
 {% block body %}
-<h1>Who is at the desk?</h1>
-<p class="dim">Every decision is logged with your name and the time.</p>
-<form method="post" action="/person" class="card">
-  <input type="hidden" name="next" value="{{ next }}">
-  {% for p in people %}
-  <div><label style="display:flex;gap:8px;color:var(--ink);font-size:15px">
-    <input type="radio" name="name" value="{{ p.name }}" {{ 'checked' if loop.first }}> {{ p.name }}
-    <span class="pill">{{ p.role }}</span></label></div>
-  {% endfor %}
-  <p><button type="submit">Continue</button></p>
-</form>
+<div class="hello">
+  <div class="kicker">R13 Labs · Order Desk</div>
+  <h1>Who is at the desk?</h1>
+  <p class="lede">Every decision is logged with your name and the time.</p>
+  <form method="post" action="/person">
+    <input type="hidden" name="next" value="{{ next }}">
+    <div class="people">
+    {% for p in people %}
+      <label><input type="radio" name="name" value="{{ p.name }}" {{ 'checked' if loop.first }}> {{ p.name }}
+        <span class="pill role">{{ p.role }}</span></label>
+    {% endfor %}
+    </div>
+    <button type="submit" class="arrow">Continue</button>
+  </form>
+</div>
 {% endblock %}

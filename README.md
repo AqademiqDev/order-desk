@@ -158,7 +158,8 @@ package. The producer does.
 | `orderdesk/engine.py`, `checks.py`, `engine_runner.py` | Engine checks: the zone's rules in plain words, the trial `scenes.json`, `prism_sweep --stem-check`, the calibration and check mixes through the engine's C ABI, and the Check mix ticket. |
 | `orderdesk/packaging.py` | The package: a factory delivery byte for byte plus accepted Gemini loops, `scenes.json`, the engine loads, the record, the pins and `SHA256SUMS.txt`, built only through passed, heard engine checks. |
 | `orderdesk/bridge.py`, `static/listening.js`, `tools/fake_factory_session.py` | Listening tickets in the producer's format (LISTENING_TICKETS.md): reads tickets from `listening_tickets_dir`, checks each WAV against `MANIFEST.sha256` and `ticket.json`, plays WAVs as they are (one step of a stepped file, or a file with its `play_with` file in sync), and writes one `r13.listening-answers/1` file per ticket in `listening_answers_dir`. The fake session writes tickets his way, for tests. |
-| `orderdesk/main.py`, `templates/` | The four screens: Orders, Gemini, Listen and Library. |
+| `orderdesk/guide.py` | The path of an order (order, Gemini takes, Listen, recorded sounds, engine check, package) and the one next step, shown on the order and its screens. It reads what the desk records and decides nothing about sound. |
+| `orderdesk/main.py`, `templates/`, `static/od.css` | The screens: Orders, Listen, Library and Catalogue, in the R13 Labs look (the colours, type and spacing of r13labs.com). |
 | `tests/` | The pytest suite, including `test_rules.py`, which checks the code never deletes files, keeps the ledger append-only, and makes no network calls outside the Gemini lane. |
 
 ## Rules the app keeps

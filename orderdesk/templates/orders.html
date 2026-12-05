@@ -3,33 +3,48 @@
 {% block title %}Orders{% endblock %}
 {% block watch %}1{% endblock %}
 {% block body %}
-<div style="display:flex;align-items:center;justify-content:space-between">
-  <h1>Orders</h1><a class="button" href="/orders/new">New order</a></div>
+<div class="page-head">
+  <div><div class="kicker">Every stem we make</div><h1>Orders</h1></div>
+  <a class="button" href="/orders/new">New order</a></div>
+{% if open_tickets %}
+<div class="next">
+  <div><div class="kicker">Needs you now</div>
+    <div class="title">{{ open_tickets }} listening ticket{{ 's' if open_tickets != 1 }} waiting</div>
+    <p class="why">Each ticket holds back only its own sounds. Everything else keeps moving.</p></div>
+  <a class="button arrow" href="/listen">Open Listen</a></div>
+{% endif %}
 {% if board %}
 <table>
-  <tr><th>#</th><th>Zone</th><th>Target</th><th>Generative</th><th>Waiting on</th><th>Accepted</th><th>Spent</th><th>Created</th></tr>
+  <tr><th>#</th><th>Zone</th><th>Next</th><th>Target</th><th>Generative</th><th>Waiting on</th><th>Accepted</th><th>Spent</th><th>Created</th></tr>
   {% for o in board %}
   <tr>
-    <td><a href="/orders/{{ o.id }}">{{ o.id }}</a></td>
+    <td class="mono dim">{{ o.id }}</td>
     <td><a href="/orders/{{ o.id }}">{{ o.zone }}</a></td>
+    <td>{% if o.next.href %}<a class="arrow" href="{{ o.next.href }}">{{ o.next.title }}</a>{% else %}<span class="pill ochre">{{ o.next.title }}</span>{% endif %}</td>
     <td>{{ o.target }}</td>
-    <td>{{ 'on' if o.generative_on else 'off' }}</td>
-    <td>{% if o.tickets %}<a href="/listen">{{ o.waiting }}</a>{% else %}{{ o.waiting }}{% endif %}</td>
+    <td>{% if o.generative_on %}<span class="pill lime">on</span>{% else %}<span class="pill">off</span>{% endif %}</td>
+    <td>{% if o.tickets %}<a href="/listen">{{ o.waiting }}</a>{% else %}<span class="dim">{{ o.waiting }}</span>{% endif %}</td>
     <td>{{ o.accepted }}</td>
-    <td class="mono">USD {{ '%.2f'|format(o.spent) }}</td>
+    <td class="mono nowrap">USD {{ '%.2f'|format(o.spent) }}</td>
     <td class="dim">{{ o.created_at[:16].replace('T', ' ') }} · {{ o.created_by }}</td>
   </tr>
   {% endfor %}
 </table>
 {% else %}
-<div class="card">No orders yet. Start one with <a href="/orders/new">New order</a>.</div>
+<div class="next">
+  <div><div class="kicker">Start here</div>
+    <div class="title">No orders yet</div>
+    <p class="why">An order names the zone, its roles and loop lengths. The desk then walks you from takes to a finished package.</p></div>
+  <a class="button arrow" href="/orders/new">New order</a></div>
 {% endif %}
 {% if jobs %}
 <h2>The machine is working on</h2>
-<table>{% for j in jobs %}<tr><td>{{ j.kind }}</td><td>{{ j.status }}{% if j.progress is not none and j.status == 'running' %} <span class="dim">{{ '%d'|format(j.progress * 100) }}%</span>{% endif %}</td><td class="dim">{{ j.created_at[11:19] }}</td></tr>{% endfor %}</table>
+<table>{% for j in jobs %}<tr><td>{{ j.kind }}</td><td>{% if j.status == 'running' %}<span class="pill ochre">running</span>{% else %}<span class="pill">{{ j.status }}</span>{% endif %}{% if j.progress is not none and j.status == 'running' %} <span class="dim">{{ '%d'|format(j.progress * 100) }}%</span>{% endif %}</td><td class="dim mono">{{ j.created_at[11:19] }}</td></tr>{% endfor %}</table>
 {% endif %}
 {% if failed %}
 <h2>Failed steps</h2>
+<details><summary>{{ failed|length }} step{{ 's' if failed|length != 1 }} failed. Newest: {{ failed[0].kind }} #{{ failed[0].id }}</summary>
 <table>{% for j in failed %}<tr><td>{{ j.kind }} #{{ j.id }}</td><td class="mono" style="white-space:pre-wrap">{{ j.error }}</td></tr>{% endfor %}</table>
+</details>
 {% endif %}
 {% endblock %}

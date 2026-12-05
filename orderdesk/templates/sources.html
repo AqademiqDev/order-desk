@@ -2,7 +2,8 @@
 {% set nav = 'orders' %}
 {% block title %}Recorded sounds · {{ o.zone }}{% endblock %}
 {% block body %}
-<div class="dim"><a href="/orders/{{ o.id }}">{{ o.zone }}</a> · Recorded sounds for the factory lane</div>
+<div class="kicker"><a href="/orders">Orders</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a> · Recorded sounds for the factory lane</div>
+{% set here = "sources" %}{% include "_path.html" %}
 <h1>Recorded sounds</h1>
 <p class="dim">Search freesound.org in your own browser (its API is for non-commercial use only), download the sound, and add it here with its link and licence. Or pick one from a local sample library. Order Desk checks the licence, pins the file by SHA-256, and puts it on a listening ticket. Only sounds you tick go into a trial bundle, and only the producer brings a bundle into the factory, by running its command.</p>
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}

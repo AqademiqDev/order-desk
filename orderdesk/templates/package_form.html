@@ -2,7 +2,8 @@
 {% set nav = 'orders' %}
 {% block title %}Package{% endblock %}
 {% block body %}
-<div class="dim"><a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
+<div class="kicker"><a href="/orders">Orders</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
+{% set here = "package" %}{% include "_path.html" %}
 <h1>Package</h1>
 <p class="dim">A factory delivery, byte for byte, plus this order's Gemini loops, with one engine scene per zone. A zone goes in through an engine check that passed and whose four check mixes were all passed by ear. The delivery is checked against its own SHA256SUMS.txt first, and the package is kept only when every file reads back and every scene loads in the engine. Order Desk never sends it: the producer does.</p>
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}

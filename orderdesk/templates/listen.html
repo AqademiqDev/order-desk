@@ -3,6 +3,7 @@
 {% block title %}Listen{% endblock %}
 {% block watch %}1{% endblock %}
 {% block body %}
+<div class="kicker">Headphones on</div>
 <h1>Listen</h1>
 <p class="dim">Headphones on. Each ticket is one listening job; a waiting ticket holds back only its own stems.</p>
 {% set names = {'take_audition': 'Take audition', 'stem_pick': 'Stem pick', 'loop_review': 'Loop review', 'source_audition': 'Source audition', 'check_mix': 'Check mix'} %}
@@ -25,6 +26,22 @@
   {% endfor %}
 </table>
 {% endif %}
+{% if factory or factory_answered %}
+<h2>From Order Desk</h2>
+{% endif %}
+{% if tickets %}
+<table>
+  <tr><th>Ticket</th><th>Order</th><th>What you do</th><th>Waiting since</th></tr>
+  {% for t in tickets %}
+  <tr><td><a class="arrow" href="/listen/{{ t.id }}"><strong>{{ names[t.kind] }}</strong></a></td>
+    <td>{{ t.zone }} <span class="dim">#{{ t.order_id }}</span></td>
+    <td>{{ what[t.kind] }}</td>
+    <td class="dim mono">{{ t.created_at[5:16].replace('T', ' ') }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}
+<div class="card">Nothing waiting for you{{ ' here' if factory else '' }}.{% if jobs %} The machine is working on {{ jobs|length }} step{{ 's' if jobs|length != 1 }}; tickets appear here when they are ready.{% endif %}</div>
+{% endif %}
 {% if factory_answered %}
 <h2>Factory tickets answered</h2>
 <table>
@@ -36,21 +53,5 @@
     <td>{% if fa.unheard %}<span class="flag">answered without listening: {{ fa.unheard|join(', ') }}</span>{% endif %}</td></tr>
   {% endfor %}
 </table>
-{% endif %}
-{% if factory or factory_answered %}
-<h2>From Order Desk</h2>
-{% endif %}
-{% if tickets %}
-<table>
-  <tr><th>Ticket</th><th>Order</th><th>What you do</th><th>Waiting since</th></tr>
-  {% for t in tickets %}
-  <tr><td><a href="/listen/{{ t.id }}"><strong>{{ names[t.kind] }}</strong></a></td>
-    <td>{{ t.zone }} <span class="dim">#{{ t.order_id }}</span></td>
-    <td>{{ what[t.kind] }}</td>
-    <td class="dim">{{ t.created_at[11:16] }}</td></tr>
-  {% endfor %}
-</table>
-{% else %}
-<div class="card">Nothing waiting for you{{ ' here' if factory else '' }}.{% if jobs %} The machine is working on {{ jobs|length }} step{{ 's' if jobs|length != 1 }}; tickets appear here when they are ready.{% endif %}</div>
 {% endif %}
 {% endblock %}

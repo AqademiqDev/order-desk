@@ -23,13 +23,17 @@ from . import checks as ck
 from . import packaging as pk
 from . import sources as src
 from .sourcing import library_index
-from . import changes, intake, ledger, prompts
+from . import changes, guide, intake, ledger, prompts
 from .desk import Desk, DeskError
 from .settings import Settings
 from .settings import load as load_settings
 
 HERE = Path(__file__).parent
 COOKIE = "od_person"
+# The order's own screens, which show its path at the top.
+PATH_PAGES = {"gemini.html": "gemini", "sources.html": "sources",
+              "engine_check.html": "check", "check.html": "check",
+              "package_form.html": "package", "package.html": "package"}
 
 
 def create_app(settings: Settings | None = None, desk: Desk | None = None,
@@ -63,6 +67,8 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         ctx.setdefault("open_tickets", len(desk.open_tickets()) + len(factory_tickets()))
         ctx.setdefault("simulated", getattr(desk.generator, "simulated", False))
         ctx.setdefault("generator_label", desk.generator_label)
+        if name in PATH_PAGES and isinstance(ctx.get("o"), dict) and "steps" not in ctx:
+            ctx["steps"] = guide.path(guide.facts(desk, ctx["o"]["id"]))[0]
         return templates.TemplateResponse(request, name, ctx)
 
     def need_person(request: Request):
@@ -100,7 +106,10 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         p, redirect = need_person(request)
         if redirect:
             return redirect
-        return page(request, "orders.html", board=desk.board(), jobs=desk.jobs(),
+        board = desk.board()
+        for o in board:
+            o["next"] = guide.path(guide.facts(desk, o["id"]))[1]
+        return page(request, "orders.html", board=board, jobs=desk.jobs(),
                     failed=desk.failed_jobs())
 
     @app.get("/orders/new", response_class=HTMLResponse)
@@ -187,7 +196,9 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
             "SELECT * FROM batches WHERE order_id=? ORDER BY id", oid)]
         events = [dict(r) for r in desk.db.all(
             "SELECT * FROM events WHERE order_id=? ORDER BY id DESC LIMIT 30", oid)]
+        steps, next_step = guide.path(guide.facts(desk, oid))
         return page(request, "order.html", o=o, cards=cards, warnings=desk.order_warnings(oid),
+                    steps=steps, next_step=next_step,
                     tickets=desk.open_tickets(oid), takes=takes, batches=batches,
                     accepted=accepted, spent=desk.spent_order(oid), mono_mb=mono,
                     stereo_mb=stereo, events=events)

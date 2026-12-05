@@ -3,7 +3,8 @@
 {% block title %}Package {{ pkg.id }}{% endblock %}
 {% block watch %}{{ '1' if pkg.status == 'queued' else '0' }}{% endblock %}
 {% block body %}
-<div class="dim"><a href="/orders/{{ o.id }}">{{ o.zone }}</a> · <a href="/orders/{{ o.id }}/package">Packages</a></div>
+<div class="kicker"><a href="/orders">Orders</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a> · <a href="/orders/{{ o.id }}/package">Packages</a></div>
+{% set here = "package" %}{% include "_path.html" %}
 <h1>Package {{ pkg.id }}{% if pkg.test %} <span class="flag">test package</span>{% endif %}</h1>
 <div class="dim">Asked {{ pkg.made_at[:16].replace('T', ' ') }} by {{ pkg.made_by }} · from <span class="mono" style="font-size:12px">{{ pkg.delivery_dir }}</span></div>
 {% if pkg.status == 'queued' %}

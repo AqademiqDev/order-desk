@@ -2,7 +2,7 @@
 {% set nav = 'listen' %}
 {% block title %}Source audition{% endblock %}
 {% block body %}
-<div class="dim"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}/sources">{{ o.zone }}: recorded sounds</a></div>
+<div class="kicker"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}/sources">{{ o.zone }}: recorded sounds</a></div>
 <h1>Source audition</h1>
 <p class="dim">Keep the sounds worth having in the factory, toss the rest with a reason. Nothing is locked until you have heard the real file: these are the files themselves, not previews. The order the sounds come in is only the order they were added.</p>
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
@@ -18,7 +18,7 @@
       <input type="text" name="reason_{{ s.id }}" placeholder="If toss: why (too bright, noisy...)" style="width:100%;margin-top:4px"></td></tr>
   {% endfor %}
 </table>
-<p><button type="submit">Submit</button></p>
+<div class="submitbar"><span class="count" data-word="decided"></span><button type="submit">Submit</button></div>
 <div class="card">
   <label>None of these: find more. Why? (The next search starts from your reason; these sounds are not shown again for this order.)</label>
   <div style="display:flex;gap:8px"><input type="text" name="none_reason" style="flex:1" placeholder="all too processed"><button class="quiet" type="submit">None of these</button></div>

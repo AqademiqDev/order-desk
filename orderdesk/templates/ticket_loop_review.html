@@ -2,62 +2,87 @@
 {% set nav = 'listen' %}
 {% block title %}Loop review{% endblock %}
 {% block body %}
-<div class="dim"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
+<div class="kicker"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
 <h1>Loop review · take {{ t.ref_id }}</h1>
 <p class="dim">Hear each loop go round its join before you decide. The readings sit beside the player; your click decides. <strong>Keep</strong> puts the loop in the Library with a ledger row (producers only). <strong>Toss</strong> moves it to _to_delete. <strong>Change</strong> means "not this, but close": the next page shows in plain words what will change before anything runs, and the new version comes back beside this one.</p>
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
 {% if waiting %}<div class="notice">Being remade after a Change: {% for w in waiting %}{{ w.role }} loop {{ w.id }}{{ ', ' if not loop.last }}{% endfor %}. They come back here when ready.</div>{% endif %}
-{% macro readings(lp) %}
-<table class="readings">
-  <tr><td>Length</td><td class="mono">{{ '%.3f'|format(lp.length_samples / 48000) }} s · {{ lp.length_samples }} samples</td></tr>
-  <tr><td>Loudness</td><td class="mono">{{ lp.readings.lufs }} LUFS <span class="dim">(target {{ lp.processing.target_lufs }})</span></td></tr>
-  <tr><td>True peak</td><td class="mono">{{ lp.readings.true_peak_dbtp }} dBTP</td></tr>
-  <tr><td>Peak to loudness</td><td class="mono">{{ lp.readings.plr_db }} dB</td></tr>
-  <tr><td>Channels</td><td class="mono">{{ 'mono' if lp.channels == 1 else 'stereo' }}{% if lp.readings.mono_loss_db is not none %} · fold loss {{ '%.1f'|format(lp.readings.mono_loss_db) }} dB{% endif %}</td></tr>
-  <tr><td>Tone</td><td class="mono">high-pass {{ ('%g Hz'|format(lp.processing.highpass_hz)) if lp.processing.highpass_hz else 'off' }}{% if lp.processing.pocket %} · pocket {{ '%g'|format(lp.processing.pocket.freq_hz) }} Hz {{ '%g'|format(lp.processing.pocket.gain_db) }} dB{% endif %}{% if lp.processing.shelf_db %} · top end {{ '%+g'|format(lp.processing.shelf_db) }} dB{% endif %}</td></tr>
-  <tr><td>Join match</td><td class="mono">{{ lp.readings.join_mismatch_db }} dB apart</td></tr>
-  <tr><td>Attacks</td><td class="mono">{{ lp.readings.attacks_per_s }}/s{% if lp.readings.rhythm_bpm %} · ~{{ '%.0f'|format(lp.readings.rhythm_bpm) }} BPM{% endif %}</td></tr>
-  <tr><td>From</td><td class="mono">{{ lp.processing.start_s }} s into the stem{{ ', resampled' if lp.processing.resampled }}</td></tr>
-</table>
-{% endmacro %}
+
+{% set KEYS = [('len', 'Length'), ('lufs', 'Loudness'), ('tp', 'True peak'), ('plr', 'Peak to loudness'),
+               ('ch', 'Channels'), ('tone', 'Tone'), ('join', 'Join match'), ('att', 'Attacks'), ('from', 'From')] %}
+{% macro cell(lp, k) -%}
+{%- if k == 'len' -%}{{ '%.3f'|format(lp.length_samples / 48000) }} s · {{ lp.length_samples }} samples
+{%- elif k == 'lufs' -%}{{ lp.readings.lufs }} LUFS <span class="dim">(target {{ lp.processing.target_lufs }})</span>
+{%- elif k == 'tp' -%}{{ lp.readings.true_peak_dbtp }} dBTP
+{%- elif k == 'plr' -%}{{ lp.readings.plr_db }} dB
+{%- elif k == 'ch' -%}{{ 'mono' if lp.channels == 1 else 'stereo' }}{% if lp.readings.mono_loss_db is not none %} · fold loss {{ '%.1f'|format(lp.readings.mono_loss_db) }} dB{% endif %}
+{%- elif k == 'tone' -%}high-pass {{ ('%g Hz'|format(lp.processing.highpass_hz)) if lp.processing.highpass_hz else 'off' }}{% if lp.processing.pocket %} · pocket {{ '%g'|format(lp.processing.pocket.freq_hz) }} Hz {{ '%g'|format(lp.processing.pocket.gain_db) }} dB{% endif %}{% if lp.processing.shelf_db %} · top end {{ '%+g'|format(lp.processing.shelf_db) }} dB{% endif %}
+{%- elif k == 'join' -%}{{ lp.readings.join_mismatch_db }} dB apart
+{%- elif k == 'att' -%}{{ lp.readings.attacks_per_s }}/s{% if lp.readings.rhythm_bpm %} · ~{{ '%.0f'|format(lp.readings.rhythm_bpm) }} BPM{% endif %}
+{%- elif k == 'from' -%}{{ lp.processing.start_s }} s into the stem{{ ', resampled' if lp.processing.resampled }}
+{%- endif -%}
+{%- endmacro %}
 {% macro players(lp, label) %}
-  <label>{{ label }}The join: last 4 s into the first 4 s</label><audio controls preload="none" src="/audio/loop/{{ lp.id }}?view=join"></audio>
-  <label>{{ label }}Three times round</label><audio controls preload="none" src="/audio/loop/{{ lp.id }}?view=thrice"></audio>
+  {% set L = lp.length_samples / 48000 %}
+  {% set J = [L / 2, 4.0]|min %}
+  <label>{{ label }}The join: last {{ '%g'|format(J) }} s into the first {{ '%g'|format(J) }} s</label>
+  <audio controls preload="none" data-marks="{{ '%.3f'|format(J) }}:join" src="/audio/loop/{{ lp.id }}?view=join"></audio>
+  <label>{{ label }}Three times round</label>
+  <audio controls preload="none" data-marks="{{ '%.3f'|format(L) }}:join,{{ '%.3f'|format(2 * L) }}:join" src="/audio/loop/{{ lp.id }}?view=thrice"></audio>
 {% endmacro %}
+
 <form method="post" action="/listen/{{ t.id }}">
 {% for lp in loops %}
-<div class="card">
-  <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
-    <h2 style="margin:0">{{ lp.role }} <span class="dim" style="font-weight:400">· loop {{ lp.id }}{% if lp.round %} · Change round {{ lp.round }}{% endif %}</span></h2>
+<section class="card">
+  <div class="ab-head">
+    <h2>{{ lp.role }} <span class="meta">loop {{ lp.id }}{% if lp.round %} · Change round {{ lp.round }}{% endif %}</span></h2>
     {% if lp.status == 'review' %}
-    <span class="choice">
-      <label><input type="radio" name="loop_{{ lp.id }}" value="keep" required> Keep{{ ' B' if lp.a }}</label>
+    <div class="choice" role="radiogroup" aria-label="{{ lp.role }} loop {{ lp.id }}">
       {% if lp.a %}<label><input type="radio" name="loop_{{ lp.id }}" value="keep_a"> Keep A</label>{% endif %}
+      <label><input type="radio" name="loop_{{ lp.id }}" value="keep" required> Keep{{ ' B' if lp.a }}</label>
       <label><input type="radio" name="loop_{{ lp.id }}" value="toss"> Toss</label>
       {% if (lp.round or 0) < max_rounds %}<label><input type="radio" name="loop_{{ lp.id }}" value="change"> Change</label>{% endif %}
-    </span>
+    </div>
     {% else %}<span class="pill">{{ lp.status }}</span>{% endif %}
   </div>
+
   {% if lp.status == 'failed' %}
     <p class="flag">Could not make a loop: {{ lp.error }}</p>
   {% else %}
-  {% if lp.change %}<p class="dim" style="font-size:13px;margin:6px 0">Changed from loop {{ lp.change.from_loop }}: {{ lp.change.steps|join('; ') }}{% if lp.change.text %} · note: "{{ lp.change.text }}"{% endif %}</p>{% endif %}
-  <div class="row" style="margin-top:8px">
-    {% if lp.a %}
-    <div style="flex:1 1 300px"><strong>A</strong> <span class="dim">loop {{ lp.a.id }}, before the change</span>{{ players(lp.a, 'A: ') }}{{ readings(lp.a) }}</div>
-    <div style="flex:1 1 300px"><strong>B</strong> <span class="dim">loop {{ lp.id }}, after</span>{{ players(lp, 'B: ') }}{{ readings(lp) }}</div>
-    {% else %}
-    <div style="flex:2 1 360px">{{ players(lp, '') }}<label>The loop file</label><audio controls preload="none" src="/audio/loop/{{ lp.id }}"></audio></div>
-    <div style="flex:1 1 260px">{{ readings(lp) }}</div>
-    {% endif %}
+  {% if lp.change %}<p class="ab-note">Changed from loop {{ lp.change.from_loop }}: {{ lp.change.steps|join('; ') }}{% if lp.change.text %} · note: <q>{{ lp.change.text }}</q>{% endif %}</p>{% endif %}
+
+  {% if lp.a %}
+  <div class="ab">
+    <div><div class="side"><span class="letter">A</span><span class="dim">loop {{ lp.a.id }}, before the change</span></div>{{ players(lp.a, '') }}</div>
+    <div><div class="side b"><span class="letter">B</span><span class="dim">loop {{ lp.id }}, after</span></div>{{ players(lp, '') }}</div>
   </div>
-  {% for f in lp.readings.flags + lp.role_flags %}<div class="flag">⚑ {{ f }}</div>{% endfor %}
-  {% if lp.status == 'review' %}
-    {% if (lp.round or 0) >= max_rounds %}
-    <div class="flag">⚑ {{ max_rounds }} Change rounds on this sound. Keep it, toss it, or try another source instead of a fourth round.</div>
-    {% else %}
-    <details style="margin-top:8px"><summary class="dim">If Change: what should change</summary>
-      <div class="choice" style="flex-wrap:wrap;margin:6px 0">
+  <table class="compare">
+    <thead><tr><th>Reading</th><th>A</th><th>B</th></tr></thead>
+    <tbody>
+    {% for k, name in KEYS %}
+      {% set va = cell(lp.a, k)|string %}{% set vb = cell(lp, k)|string %}
+      <tr class="{{ 'differs' if va != vb }}"><td>{{ name }}</td><td class="mono">{{ va|safe }}</td><td class="mono b">{{ vb|safe }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="ab">
+    <div>{{ players(lp, '') }}<label>The loop file</label><audio controls preload="none" src="/audio/loop/{{ lp.id }}"></audio></div>
+    <div>
+      <table class="compare readings">
+        {% for k, name in KEYS %}<tr><td>{{ name }}</td><td class="mono">{{ cell(lp, k) }}</td></tr>{% endfor %}
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  {% set flags = lp.readings.flags + lp.role_flags %}
+  {% if lp.status == 'review' and (lp.round or 0) >= max_rounds %}{% set flags = flags + [max_rounds ~ ' Change rounds on this sound. Keep it, toss it, or try another source instead of a fourth round.'] %}{% endif %}
+  {% if flags %}<ul class="flags">{% for f in flags %}<li>{{ f }}</li>{% endfor %}</ul>{% endif %}
+
+  {% if lp.status == 'review' and (lp.round or 0) < max_rounds %}
+    <details style="margin-top:14px"><summary class="dim">If Change: what should change</summary>
+      <div class="choice" style="margin:10px 0">
         {% for tag in tags %}<label><input type="checkbox" name="tags_{{ lp.id }}" value="{{ tag }}"> {{ tag }}</label>{% endfor %}
       </div>
       <div class="row">
@@ -66,11 +91,10 @@
       </div>
       <p class="dim" style="font-size:12px;margin:4px 0">Level, tone and a time mark are remade at no cost. Slower, less busy, longer and shorter change the music itself: they need new takes, with the cost shown first.</p>
     </details>
-    {% endif %}
   {% endif %}
   {% endif %}
-</div>
+</section>
 {% endfor %}
-{% if loops %}<p><button type="submit">Submit</button></p>{% endif %}
+{% if loops %}<div class="submitbar"><span class="count" data-word="decided"></span><button type="submit">Submit</button></div>{% endif %}
 </form>
 {% endblock %}

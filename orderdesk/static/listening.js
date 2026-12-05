@@ -57,7 +57,7 @@
   function stopWeb() {
     sources.forEach(s => { try { s.stop(); } catch (e) { /* already stopped */ } });
     sources = [];
-    if (playing) { playing.textContent = playing.dataset.label; playing = null; }
+    if (playing) { playing.textContent = playing.dataset.label; playing.classList.remove("playing"); playing = null; }
   }
 
   async function play(btn) {
@@ -88,6 +88,7 @@
       sources[0].onended = () => { if (playing === btn) stopWeb(); };
       playing = btn;
       btn.textContent = "Stop";
+      btn.classList.add("playing");
       markHeard(btn.dataset.q, rels);
     } catch (e) {
       btn.textContent = btn.dataset.label;

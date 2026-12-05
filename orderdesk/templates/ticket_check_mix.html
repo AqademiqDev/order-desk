@@ -2,7 +2,7 @@
 {% set nav = 'listen' %}
 {% block title %}Check mix{% endblock %}
 {% block body %}
-<div class="dim"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a> · <a href="/checks/{{ check.id }}">Engine check {{ check.id }}</a></div>
+<div class="kicker"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a> · <a href="/checks/{{ check.id }}">Engine check {{ check.id }}</a></div>
 <h1>Check mix: {{ check.zone_name }}</h1>
 <p class="dim">The zone as the engine plays it, in mono as heard in the room. Each mix settled 25 s before this 30 s clip. Pass or fail each one by ear; say what is wrong with a fail.</p>
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
@@ -21,6 +21,6 @@
       <input type="text" name="note_{{ n }}" placeholder="If fail: what is wrong (sub booms, pulse too busy...)" style="width:100%;margin-top:4px"></td></tr>
   {% endfor %}
 </table>
-<p><button type="submit">Submit</button></p>
+<div class="submitbar"><span class="count" data-word="decided"></span><button type="submit">Submit</button></div>
 </form>
 {% endblock %}

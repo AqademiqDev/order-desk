@@ -1,27 +1,46 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <title>{% block title %}Order Desk{% endblock %} · Order Desk</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#140E0B">
-  <link rel="stylesheet" href="/static/od.css">
+  <meta name="color-scheme" content="dark light">
+  <script>/* the theme before the first paint: the one chosen here, else the machine's */
+    (function () { var t; try { t = localStorage.getItem("od-theme"); } catch (e) {}
+      if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      document.documentElement.dataset.theme = t; })();</script>
+  <link rel="preload" href="/static/fonts/IBMPlexSans-normal-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/Newsreader-normal-200_800.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/od.css?v={{ v }}">
 </head>
 <body data-watch="{% block watch %}0{% endblock %}">
 <header>
-  <a class="brand" href="/orders" aria-label="R13 Labs Order Desk, all orders"><span class="r13" aria-hidden="true">R<b>13</b> Labs</span><span class="desk">Order Desk</span></a>
+  <a class="brand" href="/orders" aria-label="R13 Labs Order Desk, all orders">
+    <svg viewBox="179 317 14009 2729" aria-hidden="true"><use href="/static/r13-mark.svg#lockup"></use></svg>
+    <span class="desk">Order Desk</span></a>
   {% if person %}
   <nav>
-    <a href="/orders" class="{{ 'on' if nav == 'orders' }}">Orders</a>
-    <a href="/listen" class="{{ 'on' if nav == 'listen' }}">Listen
+    <span class="cap" aria-hidden="true"></span>
+    <a href="/orders" class="{{ 'on' if nav == 'orders' }}"{{ ' aria-current="page"'|safe if nav == 'orders' }}>Orders</a>
+    <a href="/listen" class="{{ 'on' if nav == 'listen' }}"{{ ' aria-current="page"'|safe if nav == 'listen' }}>Listen
       <span id="listen-badge" class="badge {{ 'zero' if not open_tickets }}">{{ open_tickets }}</span></a>
-    <a href="/library" class="{{ 'on' if nav == 'library' }}">Library</a>
-    <a href="/catalogue" class="{{ 'on' if nav == 'catalogue' }}">Catalogue</a>
+    <a href="/library" class="{{ 'on' if nav == 'library' }}"{{ ' aria-current="page"'|safe if nav == 'library' }}>Library</a>
+    <a href="/catalogue" class="{{ 'on' if nav == 'catalogue' }}"{{ ' aria-current="page"'|safe if nav == 'catalogue' }}>Catalogue</a>
   </nav>
-  <span class="who">{{ person.name }} · {{ person.role }}
-    <form method="post" action="/person/clear" style="display:inline">
-      <button class="quiet" type="submit">Change</button></form></span>
+  <script>/* the capsule under the open tab, placed before the first paint */
+    (function (n) { var c = n.querySelector(".cap"), a = n.querySelector("a.on");
+      if (a) { c.style.width = a.offsetWidth + "px"; c.style.transform = "translateX(" + a.offsetLeft + "px)"; }
+      else c.style.opacity = "0"; })(document.currentScript.previousElementSibling);</script>
   {% endif %}
+  <span class="who">
+    {% if person %}{{ person.name }} · {{ person.role }}
+    <form method="post" action="/person/clear" style="display:inline">
+      <button class="quiet" type="submit">Change</button></form>{% endif %}
+    <button type="button" class="quiet theme-toggle" id="theme-toggle" aria-label="Switch between dark and light" title="Dark or light">
+      <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/></svg>
+    </button>
+  </span>
 </header>
 {% if simulated %}
 <div class="sim">Test data: takes come from {{ generator_label }}. Nothing is sent to Gemini and nothing is charged; costs shown are what real takes would cost.</div>
@@ -29,6 +48,6 @@
 <main>
 {% block body %}{% endblock %}
 </main>
-<script src="/static/od.js"></script>
+<script src="/static/od.js?v={{ v }}"></script>
 </body>
 </html>

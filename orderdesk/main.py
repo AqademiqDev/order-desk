@@ -7,7 +7,9 @@ you pick your name, and every decision is logged with it.
 from __future__ import annotations
 
 import json
+import mimetypes
 from contextlib import asynccontextmanager
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 
@@ -28,7 +30,19 @@ from .desk import Desk, DeskError
 from .settings import Settings
 from .settings import load as load_settings
 
+# Windows does not always know these; the fonts in static/fonts need them.
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("image/svg+xml", ".svg")
+
 HERE = Path(__file__).parent
+
+
+def static_stamp() -> str:
+    """The newest change time of the files in static/, as a short stamp."""
+    newest = max((f.stat().st_mtime_ns for f in (HERE / "static").rglob("*") if f.is_file()), default=0)
+    return format(newest // 1_000_000, "x")
+
+
 COOKIE = "od_person"
 # The order's own screens, which show its path at the top.
 PATH_PAGES = {"gemini.html": "gemini", "sources.html": "sources",
@@ -54,6 +68,8 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.globals["roles"] = intake.ROLES
+    # A stamp on /static links, so a browser never runs an old od.js after an update.
+    templates.env.globals["v"] = static_stamp()
     templates.env.globals["old_names"] = {
         role: ", ".join(k for k, v in intake.OLD_ROLE_NAMES.items() if v == role)
         for role in intake.ROLES
@@ -539,7 +555,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         return RedirectResponse(f"/orders/{oid}/sources?made=" + quote(out["command"]), 303)
 
     @app.get("/audio/source/{sid}")
-    def audio_source(sid: int):
+    def audio_source(request: Request, sid: int):
         row = desk.db.one("SELECT * FROM sources WHERE id=?", sid)
         if row is None:
             return Response(status_code=404)
@@ -551,7 +567,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
                                 else "audio/flac")
         # Browsers don't play AIFF: decode it to WAV, losslessly, for listening only.
         x, sr = cf.load(path)
-        return Response(cf.to_wav_bytes(x, sr), media_type="audio/wav")
+        return _wav(request, cf.to_wav_bytes(x, sr))
 
     # ----- Engine checks (step 2, stop 4) -----
 
@@ -735,15 +751,14 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         return _file(desk, desk.db.one("SELECT path FROM splits WHERE id=?", i))
 
     @app.get("/audio/loop/{i}")
-    def audio_loop(i: int, view: str = "loop"):
+    def audio_loop(request: Request, i: int, view: str = "loop"):
         row = desk.db.one("SELECT path FROM loops WHERE id=?", i)
         if view == "loop":
             return _file(desk, row)
         if row is None or not row["path"] or not desk.abs(row["path"]).exists():
             return Response(status_code=404)
-        x, _ = cf.load(desk.abs(row["path"]))
-        y = cf.join_preview(x) if view == "join" else cf.tiled(x, 3)
-        return Response(cf.to_wav_bytes(y), media_type="audio/wav")
+        path = desk.abs(row["path"])
+        return _wav(request, _loop_view(str(path), path.stat().st_mtime_ns, view))
 
     @app.get("/api/status")
     def status():
@@ -790,6 +805,32 @@ def _file(desk: Desk, row):
     if not path.exists():
         return Response("This file was moved to _to_delete.", status_code=404)
     return FileResponse(path, media_type="audio/wav")
+
+
+@lru_cache(maxsize=4)
+def _loop_view(path: str, mtime_ns: int, view: str) -> bytes:
+    """The join or three-times view of a loop. Kept for a moment: the player asks in ranges."""
+    x, _ = cf.load(Path(path))
+    return cf.to_wav_bytes(cf.join_preview(x) if view == "join" else cf.tiled(x, 3))
+
+
+def _wav(request: Request, data: bytes) -> Response:
+    """WAV made in memory, with byte ranges, so the player can seek before it has it all."""
+    head = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
+    rng = request.headers.get("range", "")
+    if rng.startswith("bytes=") and "," not in rng:
+        a, _, b = rng[6:].partition("-")
+        n = len(data)
+        try:
+            start, end = (n - int(b), n - 1) if not a else (int(a), int(b) if b else n - 1)
+        except ValueError:
+            start, end = 0, n - 1
+        end = min(end, n - 1)
+        if not 0 <= start <= end:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{n}"})
+        head["Content-Range"] = f"bytes {start}-{end}/{n}"
+        return Response(data[start:end + 1], status_code=206, media_type="audio/wav", headers=head)
+    return Response(data, media_type="audio/wav", headers=head)
 
 
 def _ledger_rows(desk: Desk) -> list[dict]:

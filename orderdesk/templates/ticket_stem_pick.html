@@ -2,7 +2,7 @@
 {% set nav = 'listen' %}
 {% block title %}Stem pick{% endblock %}
 {% block body %}
-<div class="dim"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
+<div class="kicker"><a href="/listen">Listen</a> · <a href="/orders/{{ o.id }}">{{ o.zone }}</a></div>
 <h1>Stem pick · take {{ t.ref_id }}</h1>
 <p class="dim">Tick the stems worth using and choose the role each will play. The role shown is only a starting suggestion; nothing is ticked for you. Ticked stems become loops at the role's length.</p>
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
@@ -27,6 +27,6 @@
   <table>{% for s in hidden %}{{ stem_row(s) }}{% endfor %}</table>
 </details>
 {% endif %}
-<p><button type="submit">Submit picks</button></p>
+<div class="submitbar"><span class="count" data-word="decided"></span><button type="submit">Submit picks</button></div>
 </form>
 {% endblock %}

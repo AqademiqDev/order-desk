@@ -98,8 +98,13 @@ def test_a_full_order_in_the_browser(client):
     page = client.get(f"/listen/{tid}").text
     loop_ids = re.findall(r'name="loop_(\d+)" value="keep"', page)
     assert len(loop_ids) == 2 and "Three times round" in page
+    assert 'class="submitbar"' in page and 'data-marks="' in page and ':join' in page
     join = client.get(f"/audio/loop/{loop_ids[0]}?view=join")
     assert join.status_code == 200 and join.content[:4] == b"RIFF"
+    # The player asks in byte ranges, so it can seek before it has the whole view.
+    part = client.get(f"/audio/loop/{loop_ids[0]}?view=join", headers={"Range": "bytes=4-11"})
+    assert part.status_code == 206 and part.content == join.content[4:12]
+    assert part.headers["content-range"] == f"bytes 4-11/{len(join.content)}"
     # Submitting with one loop undecided is refused and nothing is accepted.
     r = client.post(f"/listen/{tid}", data={f"loop_{loop_ids[0]}": "accept"},
                     follow_redirects=False)

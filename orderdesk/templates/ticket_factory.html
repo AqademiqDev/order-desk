@@ -3,7 +3,7 @@
 {% block title %}{{ t.data.title or t.id }}{% endblock %}
 {% block body %}
 {% set src = t.data.source if t.data.source is mapping else {} %}
-<div class="dim"><a href="/listen">Listen</a> · from the factory · {{ src.project or '' }} {{ src.step or '' }} · {{ (t.data.kind or '')|string|replace('_', ' ') }} · <span class="mono" style="font-size:12px">{{ t.id }}</span></div>
+<div class="kicker"><a href="/listen">Listen</a> · from the factory · {{ src.project or '' }} {{ src.step or '' }} · {{ (t.data.kind or '')|string|replace('_', ' ') }} · <span class="mono" style="font-size:12px">{{ t.id }}</span></div>
 <h1>{{ t.data.title or t.id }}</h1>
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
 {% if record %}
@@ -44,7 +44,8 @@
     {% for f in q.files %}{% set aid = 'au_' ~ qid ~ '_' ~ loop.index %}
     <tr><td style="width:22%"><strong>{{ f.label }}</strong><div class="dim mono" style="font-size:11px">{{ short(f.file) }}</div></td>
       <td>
-        <audio id="{{ aid }}" controls preload="none" data-q="{{ qid }}" data-file="{{ f.file }}" src="{{ url(f.file) }}"></audio>
+        {% set mk = [] %}{% for m in f.listen_at or [] %}{% set s = listen_mark(m) %}{% if s is not none %}{% set _ = mk.append('%g'|format(s) ~ ':' ~ (m|string|replace(',', ' '))) %}{% endif %}{% endfor %}
+        <audio id="{{ aid }}" controls preload="none" data-marks="{{ mk|join(',') }}" data-q="{{ qid }}" data-file="{{ f.file }}" src="{{ url(f.file) }}"></audio>
         <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:6px">
           {% if f.play_with %}<button type="button" class="quiet" data-q="{{ qid }}" data-play='{{ [f.file, f.play_with]|tojson }}' data-base="/audio/factory/{{ t.id }}?f=">Play with {{ short(f.play_with) }}</button>{% endif %}
           {% for m in f.listen_at or [] %}{% set s = listen_mark(m) %}{% if s is not none %}<button type="button" class="quiet" data-seek="{{ s }}" data-audio="{{ aid }}">{{ m }}</button>{% else %}<span class="dim" style="font-size:13px">Listen for: {{ m }}</span>{% endif %}{% endfor %}
@@ -107,9 +108,9 @@
 {% endfor %}
 {% if not answered %}
 <div class="card"><label>What you listened on (optional, your words)</label><input type="text" name="device" style="width:100%" placeholder="for example AirPods, or the lobby speakers"></div>
-<p><button type="submit">Send the answers</button> <span class="dim" style="font-size:13px">Answered by {{ person.name }} ({{ person.role }}). Written once; a second round is a new ticket.</span></p>
+<div class="submitbar"><span class="count" data-word="answered"></span><span class="note">Answered by {{ person.name }} ({{ person.role }}). Written once; a second round is a new ticket.</span><button type="submit">Send the answers</button></div>
 {% endif %}
 </form>
-<script src="/static/listening.js"></script>
+<script src="/static/listening.js?v={{ v }}"></script>
 {% endif %}
 {% endblock %}

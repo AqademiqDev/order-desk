@@ -78,6 +78,34 @@ gcp_location = "global"
 # gemini_key_file = "C:/Users/<you>/.orderdesk/gemini-api-key.txt"
 gemini_timeout_s = 600
 
+# --- Step 3: the runner ---
+# Drives Claude Code in the factory's workshop with no chat window, one `claude -p` call per
+# stage, for catalogue orders. "off" (the default): stages wait and nothing is sent. "wsl": from
+# Windows, each call runs through wsl.exe in the workshop inside WSL. "direct": the command runs
+# here, in factory_workshop_dir (tests, with tools/fake_claude.py).
+runner = "off"
+# runner_wsl_distro = "Ubuntu"
+# The workshop as WSL sees it. factory_workshop_dir above must be the same folder seen from
+# Windows (//wsl.localhost/Ubuntu/...). Production is refused, by this path and by .factory-mode.
+# runner_workshop_wsl = "/home/<user>/stem-factory-dev"
+# runner_production_dir = "/home/<user>/stem-factory"
+# The program inside WSL ("wsl") or the command here ("direct").
+# runner_claude = ["claude"]
+# A text file OUTSIDE the repo holding the Anthropic API key alone on its first line. The key
+# goes only into each call's environment; it is never written or shown.
+# runner_key_file = "C:/Users/<you>/.orderdesk/anthropic-api-key.txt"
+# One model, by its full name, recorded with every call.
+# runner_model = "<full model name>"
+# Caps in USD. A call is refused when its own cap could take the order or the day past theirs.
+# Starting numbers, to be replaced by the ones measured at step 3, stop 3.
+runner_caps_usd = { sheet = 1.0, draft_specs = 2.0, make_stem = 3.0, read_answers = 1.0 }
+runner_cap_order_usd = 30.0
+runner_cap_day_usd = 40.0
+runner_max_turns = { draft_specs = 60, make_stem = 200, read_answers = 40 }
+# Kept by Order Desk (Claude Code has no time-out flag): stopped gently, then ended.
+runner_time_limits_min = { draft_specs = 30, make_stem = 120, read_answers = 30 }
+runner_stop_grace_s = 30
+
 # --- Step 2: local sample libraries for recorded sounds (read only) ---
 # Each needs the licence (one on the factory's list) and the source text its ledger rows carry.
 # [[libraries]]

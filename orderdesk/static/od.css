@@ -483,3 +483,9 @@ audio:not(.enhanced) { width: 100%; max-width: 520px; height: 36px; vertical-ali
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* The runner's stage page: Claude's own words, kept as written. */
+pre.said { white-space: pre-wrap; word-break: break-word; background: var(--surface-raised);
+  border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; margin: 6px 0 14px; }
+table.lane td { vertical-align: top; }
+.runner-switch { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; }

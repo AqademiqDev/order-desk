@@ -56,6 +56,7 @@ def facts(desk, oid: int) -> dict:
                                  for c in checks),
         "packages_done": sum(1 for p in packages if p["status"] == "done"),
         "last_package": next((p["id"] for p in packages if p["status"] == "done"), None),
+        "factory": desk.runner.summary(oid),
     }
 
 
@@ -67,6 +68,14 @@ def path(f: dict) -> tuple[list[Step], Next]:
     oid = f["oid"]
     base = f"/orders/{oid}"
     steps: list[Step] = [Step("order", "Order", DONE, _plural(f["roles"], "role"), base)]
+
+    lane = f.get("factory")
+    if lane:  # the runner's factory lane (step 3), when the order has one
+        state = (NOW if lane["person"] else WAIT if lane["waiting"].startswith("the runner")
+                 else DONE if lane["stems"] and lane["made"] >= lane["stems"] else LATER)
+        steps.append(Step("factory", "Factory lane",
+                          state, f"{lane['made']} of {_plural(lane['stems'], 'stem')} made",
+                          base + "#factory"))
 
     if not f["generative_on"]:
         steps.append(Step("gemini", "Gemini takes", SKIP, "Generative audio off", base))
@@ -128,6 +137,9 @@ def _next(f: dict, steps: list[Step]) -> Next:
         return Next("Listen", f"{_plural(n, 'listening ticket')} for this order "
                     f"{'waits' if n == 1 else 'wait'} for you. Only those sounds are held up.",
                     f"/listen/{t['id']}", "Open the ticket")
+    lane = f.get("factory")
+    if lane and lane["person"]:
+        return Next("Factory lane", lane["waiting"] + ".", base + "#factory", "Open the lane")
     if f["running"]:
         return Next("The machine is working",
                     "This page updates by itself when the step is done. You can leave it open.")

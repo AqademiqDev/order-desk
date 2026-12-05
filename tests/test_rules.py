@@ -36,3 +36,26 @@ def test_no_network_code_outside_the_gemini_lane():
     hits = [(p.name, pat) for p, text in CODE.items() if p not in allowed for pat in net
             if re.search(pat, text)]
     assert not hits
+
+
+def test_no_code_path_skips_permission_checks():
+    """The runner never asks Claude Code for a mode that skips its permission checks
+    (step 3, decision 2)."""
+    for p, text in CODE.items():
+        assert "dangerously-skip-permissions" not in text, p
+        assert "bypassPermissions" not in text, p
+        assert "allow-dangerously" not in text, p
+    cli = CODE[SRC / "claude_cli.py"]
+    assert 'PERMISSION_MODE = "dontAsk"' in cli
+    assert '"--permission-mode", PERMISSION_MODE' in cli
+
+
+def test_order_desk_only_reads_the_workshop():
+    """Sessions the runner starts work in the workshop; Order Desk itself only reads it."""
+    import inspect
+    from orderdesk.runner import Workshop
+    src = inspect.getsource(Workshop)
+    for pat in (r"write_text", r"write_bytes", r"open\([^)]*['\"][wa]", r"mkdir", r"rename",
+                r"replace\(", r"shutil", r"touch",
+                r"[\"'](add|commit|checkout|reset|push|rm|mv|stash|clean)[\"']"):
+        assert not re.search(pat, src), pat

@@ -60,6 +60,8 @@ class Desk:
         self.checks = EngineChecks(self)
         from .packaging import Packager  # The package (step 2, stop 5).
         self.packages = Packager(self)
+        from .runner import Runner  # The runner (step 3).
+        self.runner = Runner(self)
         # Resume: a job that was running when the app stopped runs again, except a
         # generation, which may already have been paid for: it is marked failed, not re-sent.
         self._fail_interrupted_generations()
@@ -953,9 +955,11 @@ class Desk:
                                   name=f"orderdesk-{'heavy' if heavy else 'network'}")
             th.start()
             self._threads.append(th)
+        self.runner.start()
 
     def stop_workers(self) -> None:
         self._stop.set()
+        self.runner.stop()
         for th in self._threads:
             th.join(timeout=30)
 

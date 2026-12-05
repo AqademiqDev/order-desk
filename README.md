@@ -19,7 +19,8 @@ Still to come:
 - the producer puts LISTENING_TICKETS.md in force in the factory;
 - step 2's last check: one catalogue order in one sitting on the producer's laptop, with a
   real workshop session, the splitter on port 8000 and the engine build beside Order Desk;
-- step 3, the runner (not planned yet).
+- step 3, the runner (`../step-3-plan.md`). Stop 1, the runner core, is built and tested
+  against a fake `claude` only; no real Claude call has been made. Stops 2 to 4 are to come.
 
 ## Run it
 
@@ -140,6 +141,42 @@ folder that holds the factory's `SHA256SUMS.txt` (or its `package/` folder).
 Packages are written to `data/packages/order-NNNN/<stamp>/`. Order Desk never sends a
 package. The producer does.
 
+## The runner (step 3)
+
+The runner drives Claude Code in the factory's workshop with no chat window, one `claude -p`
+call per stage, for catalogue orders only. It is off by default (`runner = "off"`); the
+settings are in `settings.example.toml`.
+
+A factory lane goes stage by stage. The producer's steps are clicks; the runner's are calls:
+
+1. **Brief in place** (the producer): the brief goes into `projects/<project>/brief/`.
+2. **Draft specs** (the runner): workflow G steps 2 and 3, drafts only.
+3. **Specs in place** (the producer): he moves the drafts into `projects/`, commits, ticks
+   the stems and clicks "Make overnight".
+4. **Make stem** (the runner, one stem at a time): workflow C, then an Order picks ticket.
+5. **Read answers** (the runner): when the answers file arrives, the make session is resumed
+   with "answers ready: <ticket_id>". A Change starts a new make round in a new session.
+
+Every call:
+- runs in `dontAsk` mode with the stage's allow list, so anything not on it is refused; the
+  workshop's own deny rules and sandbox still hold. No mode that skips permission checks is
+  ever asked for;
+- has a cost cap (`--max-budget-usd`), a turn limit, a time limit kept here, and the pinned
+  model; its session id is chosen before it starts, so it can be resumed after a crash;
+- is checked first: the workshop, not production; the mode in `.factory-mode`; room under the
+  order's and the day's caps (a call whose cost is not known counts as its cap);
+- is checked after: the result's shape, refused tool calls, and every commit, ticket and file
+  it names. Anything that does not hold up waits for a person, with the reason.
+
+Every stage and call is a row, written before and after the call. After a restart a stage that
+was running is "interrupted" and waits for the producer to press Resume or Start again;
+nothing runs again on its own. On Windows a call ends when Order Desk ends. The runner holds
+the laptop awake while it has work, and can be paused from the Orders screen.
+
+The API key file sits outside the repo; the key goes only into the call's environment (through
+`WSLENV` into WSL) and is scrubbed from any output kept. Costs shown are Claude Code's
+estimates, not the bill.
+
 ## Test it
 
 ```powershell
@@ -162,7 +199,8 @@ package. The producer does.
 | `orderdesk/main.py`, `templates/`, `static/od.css` | The screens: Orders, Listen, Library and Catalogue, in the R13 Labs look (the colours, type and spacing of r13labs.com), dark or light (the button at the top right; the choice is kept in the browser). |
 | `static/od.js` | The page side: the theme, the sliding tab capsule, Keep/Toss/Change as one control, the bar that holds Submit with how many choices are made, and the players. A player draws the file's own waveform, marks the joins, seeks by click, drag or arrow keys, and plays one sound at a time. The plain audio element stays underneath, so a page still works without it. |
 | `static/fonts/`, `static/r13-mark.svg` | IBM Plex Sans, IBM Plex Mono and Newsreader, from r13labs.com, under the SIL Open Font License (the licences are in the folder), and the R13 Labs logo. All served from here: no page loads anything from outside. |
-| `tests/` | The pytest suite, including `test_rules.py`, which checks the code never deletes files, keeps the ledger append-only, and makes no network calls outside the Gemini lane. |
+| `orderdesk/runner.py`, `claude_cli.py`, `runner_instructions/`, `tools/fake_claude.py` | The runner (step 3): the factory lane's stages and calls, the checks before and after each call, caps, the pause switch and keep-awake (`runner.py`); building and running one `claude -p` call (`claude_cli.py`); each stage's instructions; and a fake `claude` for the tests. |
+| `tests/` | The pytest suite, including `test_rules.py`, which checks the code never deletes files, keeps the ledger append-only, makes no network calls outside the Gemini lane, never asks Claude Code to skip its permission checks, and only reads the workshop. |
 
 ## Rules the app keeps
 
@@ -171,7 +209,8 @@ package. The producer does.
 - The app never deletes. Tossed takes, unticked stems and rejected loops move to
   `data/_to_delete/`.
 - The app never sends anything to a client. Its only outside call, from stop 3, is to the
-  Gemini API.
+  Gemini API. From step 3 the runner also starts Claude Code sessions in the workshop, which
+  reach Anthropic themselves; Order Desk itself only reads the workshop.
 - Every accepted loop gets a ledger row, in SQLite and in `data/ledger.jsonl`. The row
   records the model, date, prompt, take, split and loop fingerprints, the processing, and
   who approved the loop.

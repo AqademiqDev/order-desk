@@ -6,6 +6,14 @@
 <div class="page-head">
   <div><div class="kicker">Every stem we make</div><h1>Orders</h1></div>
   <a class="button" href="/orders/new">New order</a></div>
+{% if runner.on %}
+<form class="runner-switch" method="post" action="/runner/pause">
+  <span>Runner: {% if runner.paused %}<span class="pill ochre">paused</span> it starts nothing new{% else %}<span class="pill lime">on</span>{% if runner.model %} <span class="mono dim">{{ runner.model }}</span>{% endif %}{% endif %}
+  · today <span class="mono">USD {{ '%.2f'|format(runner.spent_today) }}</span> of <span class="mono">USD {{ '%.2f'|format(runner.cap_day) }}</span></span>
+  <input type="hidden" name="paused" value="{{ 0 if runner.paused else 1 }}">
+  <button type="submit" class="quiet">{{ 'Let it run' if runner.paused else 'Pause the runner' }}</button>
+</form>
+{% endif %}
 {% if open_tickets %}
 <div class="next">
   <div><div class="kicker">Needs you now</div>
@@ -15,7 +23,7 @@
 {% endif %}
 {% if board %}
 <table>
-  <tr><th>#</th><th>Zone</th><th>Next</th><th>Target</th><th>Generative</th><th>Waiting on</th><th>Accepted</th><th>Spent</th><th>Created</th></tr>
+  <tr><th>#</th><th>Zone</th><th>Next</th><th>Target</th><th>Generative</th><th>Waiting on</th><th>Factory lane</th><th>Accepted</th><th>Spent</th><th>Created</th></tr>
   {% for o in board %}
   <tr>
     <td class="mono dim">{{ o.id }}</td>
@@ -24,6 +32,9 @@
     <td>{{ o.target }}</td>
     <td>{% if o.generative_on %}<span class="pill lime">on</span>{% else %}<span class="pill">off</span>{% endif %}</td>
     <td>{% if o.tickets %}<a href="/listen">{{ o.waiting }}</a>{% else %}<span class="dim">{{ o.waiting }}</span>{% endif %}</td>
+    <td>{% if o.lane %}<a href="/orders/{{ o.id }}#factory">{{ o.lane.made }} of {{ o.lane.stems }} stem{{ 's' if o.lane.stems != 1 }}</a>
+      <div class="{{ 'flag' if o.lane.person else 'dim' }}" style="font-size:12px">{{ o.lane.waiting }}</div>
+      <div class="mono dim" style="font-size:12px">USD {{ '%.2f'|format(o.lane.spent) }} of {{ '%.2f'|format(o.lane.cap) }}</div>{% else %}<span class="dim">none</span>{% endif %}</td>
     <td>{{ o.accepted }}</td>
     <td class="mono nowrap">USD {{ '%.2f'|format(o.spent) }}</td>
     <td class="dim">{{ o.created_at[:16].replace('T', ' ') }} · {{ o.created_by }}</td>

@@ -68,6 +68,22 @@ class Settings:
     lyria_backend: str = "gemini_api"
     gcp_project: str | None = None
     gcp_location: str = "global"
+    # Step 3: the runner, which drives Claude Code in the workshop with no chat window.
+    # "off", "wsl" (Windows, the workshop in WSL; decision 3) or "direct" (the command runs
+    # here, in factory_workshop_dir: tests and a fake claude).
+    runner: str = "off"
+    runner_wsl_distro: str = "Ubuntu"
+    runner_workshop_wsl: str = ""        # the workshop inside WSL: /home/<user>/stem-factory-dev
+    runner_production_dir: str = ""      # production, refused (a WSL path in "wsl" mode)
+    runner_claude: list[str] = field(default_factory=lambda: ["claude"])
+    runner_key_file: Path | None = None  # outside the repo; the key goes only into the call
+    runner_model: str = ""               # one model, pinned by its full name (decision 7)
+    runner_caps_usd: dict = field(default_factory=dict)          # per call, by stage kind
+    runner_cap_order_usd: float = 30.0
+    runner_cap_day_usd: float = 40.0
+    runner_max_turns: dict = field(default_factory=dict)
+    runner_time_limits_min: dict = field(default_factory=dict)
+    runner_stop_grace_s: float = 30.0
 
     @property
     def db_path(self) -> Path:
@@ -84,6 +100,13 @@ class Settings:
 
     def order_dir(self, order_id: int) -> Path:
         return self.data_dir / "orders" / f"order-{order_id:04d}"
+
+
+def _command(v) -> list[str]:
+    """A command as a list of words; a plain string is one word (a path with spaces stays whole)."""
+    if isinstance(v, str):
+        return [v]
+    return [str(x) for x in v]
 
 
 def default_settings_path() -> Path:
@@ -162,7 +185,23 @@ def from_dict(raw: dict, data_dir: Path, base: Path | None = None) -> Settings:
         lyria_backend=raw.get("lyria_backend", "gemini_api"),
         gcp_project=(str(raw["gcp_project"]) if raw.get("gcp_project") else None),
         gcp_location=raw.get("gcp_location", "global"),
+        runner=raw.get("runner", "off"),
+        runner_wsl_distro=raw.get("runner_wsl_distro", "Ubuntu"),
+        runner_workshop_wsl=str(raw.get("runner_workshop_wsl", "")).rstrip("/"),
+        runner_production_dir=str(raw.get("runner_production_dir", "")).rstrip("/\\"),
+        runner_claude=_command(raw.get("runner_claude", ["claude"])),
+        runner_key_file=path_or_none("runner_key_file"),
+        runner_model=str(raw.get("runner_model", "")),
+        runner_caps_usd={k: float(v) for k, v in raw.get("runner_caps_usd", {}).items()},
+        runner_cap_order_usd=float(raw.get("runner_cap_order_usd", 30.0)),
+        runner_cap_day_usd=float(raw.get("runner_cap_day_usd", 40.0)),
+        runner_max_turns={k: int(v) for k, v in raw.get("runner_max_turns", {}).items()},
+        runner_time_limits_min={k: float(v)
+                                for k, v in raw.get("runner_time_limits_min", {}).items()},
+        runner_stop_grace_s=float(raw.get("runner_stop_grace_s", 30.0)),
     )
+    if s.runner not in ("off", "wsl", "direct"):
+        raise SystemExit(f"Unknown runner {s.runner!r}; use 'off', 'wsl' or 'direct'.")
     for role in [p.role for p in people]:
         if role not in ("producer", "operator"):
             raise SystemExit(f"Unknown person role {role!r}: use producer or operator.")

@@ -1,0 +1,59 @@
+{% set pills = {'done': 'lime', 'answered': 'lime', 'needs_ear': 'ochre', 'waiting_person': 'ochre',
+                'needs_person': 'clay', 'blocked': 'clay', 'spec_issue': 'clay', 'failed': 'clay',
+                'interrupted': 'clay', 'refused': 'clay'} %}
+<h2 id="factory">Factory lane</h2>
+{% if note %}<div class="notice warn">{{ note }}</div>{% endif %}
+<p class="dim" style="font-size:13px">
+  {% if not runner.on %}The runner is off in the settings: stages wait, and nothing is sent to Claude.
+  {% elif runner.paused %}The runner is paused: it starts nothing new.
+  {% else %}The runner is on{% if runner.model %} ({{ runner.model }}){% endif %}.{% endif %}
+  {% if lane %}Spent on this order's lane: <span class="mono">USD {{ '%.2f'|format(lane_spent) }}</span> of <span class="mono">USD {{ '%.2f'|format(lane_cap) }}</span>, estimates as Claude Code reports them; a call whose cost is not known counts as its cap.{% endif %}
+</p>
+{% if not lane %}
+<form method="post" action="/orders/{{ o.id }}/factory/start" class="card">
+  <p style="margin-top:0">For a catalogue order: instruments we have already approved. The runner drafts the factory specs. Once the producer has put them in place, it makes each stem and its variants, one at a time, and writes an Order picks ticket for each. A person hears every sound.</p>
+  <label for="project">Factory project: the folder under <span class="mono">projects/</span> in the workshop</label>
+  <input id="project" name="project" value="{{ o.factory_project }}" required pattern="[a-z0-9][a-z0-9._\-]{0,63}" style="max-width:320px">
+  <div style="margin-top:12px"><button type="submit">Start the factory lane</button></div>
+</form>
+{% else %}
+<p class="dim" style="font-size:13px">Project <span class="mono">projects/{{ lane.project }}/</span> · started by {{ lane.started_by }}</p>
+<table class="lane">
+  <tr><th>Stage</th><th>Stem</th><th>Status</th><th>What it says</th><th>Cost</th></tr>
+  {% for s in stages %}
+  <tr>
+    <td>{% if s.kind in ('draft_specs', 'make_stem', 'read_answers') %}<a href="/runner/stages/{{ s.id }}">{{ s.name }}</a>{% else %}{{ s.name }}{% endif %}</td>
+    <td class="mono">{{ s.stem_id }}{% if s.round > 1 %} <span class="dim">round {{ s.round }}</span>{% endif %}</td>
+    <td class="nowrap"><span class="pill {{ pills.get(s.status, '') }}">{{ s.status_text }}</span></td>
+    <td>
+      {% if s.kind == 'brief_in_place' and s.status == 'waiting_person' %}
+        <div>{{ s.reason }}</div>
+        {% if person and person.role == 'producer' %}
+        <form method="post" action="/runner/stages/{{ s.id }}/brief" style="margin-top:8px"><button type="submit">The brief is in place</button></form>
+        {% else %}<div class="dim" style="font-size:13px">The producer does this step.</div>{% endif %}
+      {% elif s.kind == 'specs_in_place' and s.status == 'waiting_person' %}
+        <div>{{ s.reason }}</div>
+        {% if person and person.role == 'producer' %}
+        <form method="post" action="/runner/stages/{{ s.id }}/make" style="margin-top:8px">
+          {% if stems_in_place %}
+          <div class="choice chips">{% for st in stems_in_place %}
+            <label><input type="checkbox" name="stem" value="{{ st }}"{% if st not in stems_made %} checked{% endif %}> <span class="mono">{{ st }}</span></label>
+          {% endfor %}</div>
+          <button type="submit" style="margin-top:8px">Make overnight</button>
+          {% else %}<div class="flag">No stem specs in projects/{{ lane.project }}/stems/ yet.</div>{% endif %}
+        </form>
+        {% else %}<div class="dim" style="font-size:13px">The producer does this step.</div>{% endif %}
+      {% elif s.status in retryable %}
+        <div>{{ s.reason }}</div>
+        <a class="arrow" href="/runner/stages/{{ s.id }}">Open the stage</a>
+      {% elif s.result %}
+        <div class="dim" style="font-size:13px">{{ s.result.summary|truncate(160) }}</div>
+        {% if s.tickets %}<div style="font-size:13px">Ticket{{ 's' if s.tickets|length != 1 }}: {% for t in s.tickets %}<a class="mono" href="/listen/factory/{{ t }}">{{ t }}</a>{{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+      {% else %}<span class="dim">{{ s.reason }}</span>{% endif %}
+    </td>
+    <td class="mono nowrap">{% if s.kind in ('draft_specs', 'make_stem', 'read_answers') %}USD {{ '%.2f'|format(s.cost) }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+<p class="dim" style="font-size:13px">Promote, accept, store and deliver stay the producer's, in production, as today.</p>
+{% endif %}

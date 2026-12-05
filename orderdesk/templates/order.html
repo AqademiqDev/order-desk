@@ -43,6 +43,8 @@
 </div>
 {% if warnings %}<div class="notice warn"><ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>{% endif %}
 
+{% include "_factory_lane.html" %}
+
 <h2>Stem cards</h2>
 <table>
   <tr><th>Role</th><th>Length</th><th>Samples</th><th>Pool</th><th>Gemini places</th><th>Accepted</th><th>Target</th><th>Instruments</th></tr>

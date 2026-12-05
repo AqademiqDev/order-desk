@@ -121,4 +121,6 @@ def test_a_full_order_in_the_browser(client):
 
 
 def test_status_endpoint(client):
-    assert client.get("/api/status").json() == {"open_tickets": 0, "jobs": []}
+    s = client.get("/api/status").json()
+    assert s["open_tickets"] == 0 and s["jobs"] == []
+    assert isinstance(s["runner"], str)  # changes with every runner stage, so pages reload

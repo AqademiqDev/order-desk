@@ -23,6 +23,7 @@ from . import bridge as br
 from . import catalogue as cat
 from . import checks as ck
 from . import packaging as pk
+from . import runner as rn
 from . import sources as src
 from .sourcing import library_index
 from . import changes, guide, intake, ledger, prompts
@@ -125,8 +126,9 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         board = desk.board()
         for o in board:
             o["next"] = guide.path(guide.facts(desk, o["id"]))[1]
+            o["lane"] = desk.runner.summary(o["id"])
         return page(request, "orders.html", board=board, jobs=desk.jobs(),
-                    failed=desk.failed_jobs())
+                    failed=desk.failed_jobs(), runner=_runner_state(desk))
 
     @app.get("/orders/new", response_class=HTMLResponse)
     def new_order(request: Request):
@@ -184,7 +186,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         return RedirectResponse(f"/orders/{oid}", 303)
 
     @app.get("/orders/{oid}", response_class=HTMLResponse)
-    def order_detail(request: Request, oid: int):
+    def order_detail(request: Request, oid: int, note: str = ""):
         p, redirect = need_person(request)
         if redirect:
             return redirect
@@ -217,7 +219,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
                     steps=steps, next_step=next_step,
                     tickets=desk.open_tickets(oid), takes=takes, batches=batches,
                     accepted=accepted, spent=desk.spent_order(oid), mono_mb=mono,
-                    stereo_mb=stereo, events=events)
+                    stereo_mb=stereo, events=events, note=note, **_lane(desk, oid))
 
     # ----- Gemini -----
 
@@ -245,6 +247,81 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
             return page(request, "gemini.html", o=desk.order(oid), prompt=prompt, model=model,
                         n=n, errors=[str(e)], **_spend(desk, settings, oid))
         return RedirectResponse(f"/orders/{oid}", 303)
+
+    # ----- the factory lane (the runner, step 3) -----
+
+    def back(oid: int, note: str = "") -> RedirectResponse:
+        return RedirectResponse(f"/orders/{oid}" + (f"?note={quote(note)}" if note else "")
+                                + "#factory", 303)
+
+    @app.post("/orders/{oid}/factory/start")
+    def factory_start(request: Request, oid: int, project: str = Form("")):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        try:
+            desk.runner.start_lane(p, oid, project)
+        except rn.RunnerError as e:
+            return back(oid, str(e))
+        return back(oid)
+
+    @app.post("/runner/stages/{sid}/brief")
+    def factory_brief(request: Request, sid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        oid = desk.runner.stage(sid)["order_id"]
+        try:
+            desk.runner.brief_in_place(p, sid)
+        except rn.RunnerError as e:
+            return back(oid, str(e))
+        return back(oid)
+
+    @app.post("/runner/stages/{sid}/make")
+    async def factory_make(request: Request, sid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        oid = desk.runner.stage(sid)["order_id"]
+        form = await request.form()
+        try:
+            desk.runner.make_overnight(p, sid, [str(x) for x in form.getlist("stem")])
+        except rn.RunnerError as e:
+            return back(oid, str(e))
+        return back(oid)
+
+    @app.post("/runner/stages/{sid}/retry")
+    def factory_retry(request: Request, sid: int, how: str = Form(...)):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        try:
+            desk.runner.retry(p, sid, how)
+        except rn.RunnerError as e:
+            return RedirectResponse(f"/runner/stages/{sid}?note={quote(str(e))}", 303)
+        return RedirectResponse(f"/runner/stages/{sid}", 303)
+
+    @app.get("/runner/stages/{sid}", response_class=HTMLResponse)
+    def runner_stage(request: Request, sid: int, note: str = ""):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        try:
+            st = desk.runner.stage(sid)
+        except rn.RunnerError:
+            return Response("No such stage.", status_code=404)
+        return page(request, "runner_stage.html", st=st, o=desk.order(st["order_id"]),
+                    calls=desk.runner.calls(sid), lane=desk.runner.lane(st["order_id"]),
+                    retryable=st["kind"] in rn.RUNNER_KINDS and st["status"] in rn.RETRYABLE,
+                    note=note)
+
+    @app.post("/runner/pause")
+    def runner_pause(request: Request, paused: int = Form(...), next: str = Form("/orders")):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        desk.runner.set_paused(p, bool(paused))
+        return RedirectResponse(next if next.startswith("/") else "/orders", 303)
 
     # ----- Listen -----
 
@@ -764,7 +841,9 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
     def status():
         return JSONResponse({"open_tickets": len(desk.open_tickets()) + len(factory_tickets()),
                              "jobs": [{"id": j["id"], "kind": j["kind"], "status": j["status"]}
-                                      for j in desk.jobs()]})
+                                      for j in desk.jobs()],
+                             # Changes with every runner stage, so watching pages reload.
+                             "runner": desk.runner.stamp()})
 
     return app
 
@@ -796,6 +875,26 @@ def _spend(desk: Desk, settings: Settings, oid: int) -> dict:
         "cap_day": settings.cap_day_usd,
         "max_takes": settings.max_takes_per_request,
     }
+
+
+def _runner_state(desk: Desk) -> dict:
+    r = desk.runner
+    return {"on": r.on, "paused": r.paused(), "spent_today": r.spent_today(),
+            "cap_day": desk.s.runner_cap_day_usd, "running": r.running_stage,
+            "model": desk.s.runner_model}
+
+
+def _lane(desk: Desk, oid: int) -> dict:
+    r = desk.runner
+    lane = r.lane(oid)
+    stages = r.stages(oid) if lane else []
+    gate = next((s for s in stages if s["kind"] == "specs_in_place"
+                 and s["status"] == "waiting_person"), None)
+    made = {s["stem_id"] for s in stages if s["kind"] == "make_stem"}
+    return {"lane": lane, "stages": stages, "runner": _runner_state(desk),
+            "lane_spent": r.spent_order(oid), "lane_cap": desk.s.runner_cap_order_usd,
+            "stems_in_place": r.stems_in_place(oid) if gate else [], "specs_gate": gate,
+            "stems_made": made, "retryable": rn.RETRYABLE}
 
 
 def _file(desk: Desk, row):

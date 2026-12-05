@@ -338,7 +338,8 @@
         badge.textContent = s.open_tickets;
         badge.classList.toggle("zero", s.open_tickets === 0);
       }
-      const sig = s.open_tickets + ":" + s.jobs.map(j => j.id + j.status).join(",");
+      const sig = s.open_tickets + ":" + s.jobs.map(j => j.id + j.status).join(",") + ":" +
+        (s.runner || "");
       const playing = $$("audio").some(a => !a.paused);
       if (watch && last !== null && sig !== last && !playing) location.reload();
       if (!playing || last === null) last = sig;

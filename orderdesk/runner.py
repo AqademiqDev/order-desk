@@ -1,0 +1,929 @@
+"""The runner (step 3): drives Claude Code in the factory's workshop, one `claude -p` call per
+stage, for catalogue orders only.
+
+The factory lane of an order, stage by stage (step 3 plan, section 4.2):
+
+    brief_in_place   the producer puts the brief in projects/<project>/brief/ and clicks
+    draft_specs      the runner: workflow G steps 2 and 3, drafts only
+    specs_in_place   the producer moves the drafts into projects/, commits, and clicks
+                     "Make overnight" with the stems to make
+    make_stem        the runner, one per stem: workflow C, then an Order picks ticket
+    read_answers     the runner, when the answers file arrives: the same session, resumed
+                     with "answers ready: <ticket_id>"
+
+Every stage and call is a row, written before and after each call, so a restart never runs a
+finished stage again. A stage cut off by a crash or a sleep is "interrupted" and waits for a
+person (decision 6). Order Desk itself only reads the workshop; the sessions it starts work
+there under the workshop's own settings and sandbox (decision 1).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import threading
+import uuid
+from pathlib import Path
+
+from . import bridge as br
+from . import claude_cli as cc
+from .db import now, today_prefix
+from .settings import REPO_ROOT, Person
+
+RUNNER_SCHEMA = """
+CREATE TABLE IF NOT EXISTS runner_lanes (
+    order_id INTEGER PRIMARY KEY REFERENCES orders(id),
+    project TEXT NOT NULL,              -- the factory project folder (projects/<project>)
+    started_by TEXT NOT NULL,
+    started_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS runner_stages (
+    id INTEGER PRIMARY KEY,
+    order_id INTEGER NOT NULL REFERENCES orders(id),
+    kind TEXT NOT NULL,                 -- brief_in_place, draft_specs, specs_in_place,
+                                        -- make_stem, read_answers
+    stem_id TEXT NOT NULL DEFAULT '',
+    ticket_id TEXT NOT NULL DEFAULT '', -- read_answers: the ticket answered; make_stem round
+                                        -- 2 and on: the ticket whose answers asked a change
+    round INTEGER NOT NULL DEFAULT 1,
+    parent_id INTEGER,                  -- read_answers: its make stage
+    status TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',    -- why it waits, in plain words
+    session_id TEXT,                    -- the Claude Code session this stage runs in
+    resume_next INTEGER NOT NULL DEFAULT 0,  -- the next call resumes session_id
+    queued_by TEXT NOT NULL DEFAULT 'runner',  -- who sent it to the runner last
+    result_json TEXT,
+    tickets_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    done_by TEXT,
+    done_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS runner_one_read_per_ticket
+    ON runner_stages(ticket_id) WHERE kind = 'read_answers';
+CREATE TABLE IF NOT EXISTS runner_calls (
+    id INTEGER PRIMARY KEY,
+    stage_id INTEGER NOT NULL REFERENCES runner_stages(id),
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    started_by TEXT NOT NULL,           -- "runner", or the person who pressed Resume
+    session_id TEXT NOT NULL,
+    resumed INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    claude_version TEXT NOT NULL DEFAULT '',
+    cap_usd REAL NOT NULL,              -- --max-budget-usd
+    cost_reported_usd REAL,             -- total_cost_usd as the call reported it (an estimate)
+    cost_usd REAL,                      -- what this call added; NULL while unknown, and then
+                                        -- its cap counts against the caps
+    num_turns INTEGER,
+    outcome TEXT,                       -- running, ok, error, budget, turns, no_result,
+                                        -- time_limit, stopped, interrupted, could_not_start
+    denials_json TEXT NOT NULL DEFAULT '[]',
+    output_tail TEXT NOT NULL DEFAULT '',
+    pid INTEGER
+);
+CREATE TABLE IF NOT EXISTS runner_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+RUNNER_KINDS = ("draft_specs", "make_stem", "read_answers")
+PERSON_KINDS = ("brief_in_place", "specs_in_place")
+HEAVY = {"make_stem", "read_answers"}   # take the same lock as splits and conforms
+# The workshop mode each runner stage needs (.factory-mode).
+MODES = {"draft_specs": ("make", "build"), "make_stem": ("make",), "read_answers": ("make",)}
+DEFAULT_CAPS = {"sheet": 1.0, "draft_specs": 2.0, "make_stem": 3.0, "read_answers": 1.0}
+DEFAULT_TURNS = {"draft_specs": 60, "make_stem": 200, "read_answers": 40}
+DEFAULT_MINUTES = {"draft_specs": 30, "make_stem": 120, "read_answers": 30}
+
+KIND_NAMES = {"brief_in_place": "Brief in place", "draft_specs": "Draft specs",
+              "specs_in_place": "Specs in place", "make_stem": "Make stem",
+              "read_answers": "Read answers"}
+# Status words on the screens.
+STATUS = {
+    "waiting_person": "waits for the producer",
+    "queued": "queued",
+    "running": "running",
+    "done": "done",
+    "needs_ear": "waits for ears",
+    "answered": "answered",
+    "needs_person": "needs a person",
+    "blocked": "blocked",
+    "spec_issue": "spec issue",
+    "failed": "failed",
+    "interrupted": "interrupted",
+    "refused": "refused",
+}
+# A person can send these back to the runner, by Resume (same session) or Start again.
+RETRYABLE = {"needs_person", "blocked", "spec_issue", "failed", "interrupted", "refused"}
+WAITING_ON_PERSON = RETRYABLE | {"waiting_person"}
+
+RESULT_STATUSES = ("done", "needs_ear", "needs_person", "blocked", "spec_issue", "failed",
+                   "change")
+SHA = re.compile(r"^[0-9a-f]{7,40}$")
+NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")   # a project or stem id: a folder name
+
+INSTRUCTIONS = Path(__file__).parent / "runner_instructions"
+APP_DIR = Path(__file__).resolve().parent
+
+
+def result_schema(kind: str) -> dict:
+    """The shape every factory stage answers in (step 3 plan, section 4.2)."""
+    statuses = {"draft_specs": ["done", "spec_issue", "needs_person", "failed"],
+                "make_stem": ["needs_ear", "done", "blocked", "spec_issue", "needs_person",
+                              "failed"],
+                "read_answers": ["done", "change", "needs_person", "failed"]}[kind]
+    return {
+        "type": "object", "additionalProperties": False,
+        "required": ["stage", "stem_id", "status", "summary", "commits", "tickets", "files",
+                     "spec_issues", "renders"],
+        "properties": {
+            "stage": {"type": "string", "enum": [kind]},
+            "stem_id": {"type": "string"},
+            "status": {"type": "string", "enum": statuses},
+            "summary": {"type": "string"},
+            "commits": {"type": "array", "items": {"type": "string",
+                                                   "pattern": "^[0-9a-f]{7,40}$"}},
+            "tickets": {"type": "array", "items": {"type": "string"}},
+            "files": {"type": "array", "items": {"type": "string"}},
+            "spec_issues": {"type": "array", "items": {"type": "integer"}},
+            "renders": {"type": "integer", "minimum": 0},
+        },
+    }
+
+
+def check_result(kind: str, stem_id: str, r) -> list[str]:
+    """What is wrong with a stage's result, in plain words. The schema is asked for, but the
+    answer is still checked here."""
+    if not isinstance(r, dict):
+        return ["The call gave no result object."]
+    errs = []
+    want = result_schema(kind)
+    missing = [k for k in want["required"] if k not in r]
+    if missing:
+        errs.append("The result has no " + ", ".join(missing) + ".")
+    if r.get("stage") != kind:
+        errs.append(f"The result is for stage {r.get('stage')!r}, not {kind!r}.")
+    if r.get("status") not in want["properties"]["status"]["enum"]:
+        errs.append(f"The result's status {r.get('status')!r} is not one this stage gives.")
+    if kind != "draft_specs" and r.get("stem_id") != stem_id:
+        errs.append(f"The result is for stem {r.get('stem_id')!r}, not {stem_id!r}.")
+    for k in ("commits", "tickets", "files", "spec_issues"):
+        if k in r and not isinstance(r[k], list):
+            errs.append(f"The result's {k} is not a list.")
+    if not isinstance(r.get("summary", ""), str):
+        errs.append("The result's summary is not text.")
+    if any(not isinstance(c, str) or not SHA.match(c) for c in r.get("commits") or []):
+        errs.append("A commit in the result is not a commit hash.")
+    if any(not isinstance(t, str) or not br.TICKET_ID.match(t) for t in r.get("tickets") or []):
+        errs.append("A ticket in the result is not a ticket id.")
+    return errs
+
+
+class RunnerError(Exception):
+    """A refusal with a message for the person."""
+
+
+class KeepAwake:
+    """Asks Windows not to sleep while the runner has a stage to run (step 3 plan, 4.2).
+    Must be called from one thread: the runner's. Closing the lid can still sleep a laptop."""
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+
+    def __init__(self):
+        self.held = False
+
+    def _set(self, flags: int) -> None:
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.kernel32.SetThreadExecutionState(flags)
+
+    def hold(self) -> None:
+        if not self.held:
+            self._set(self.ES_CONTINUOUS | self.ES_SYSTEM_REQUIRED)
+            self.held = True
+
+    def release(self) -> None:
+        if self.held:
+            self._set(self.ES_CONTINUOUS)
+            self.held = False
+
+
+class Workshop:
+    """The workshop, read only. Order Desk never writes here (decision 1): only the sessions
+    it starts do, under the workshop's own settings and sandbox."""
+
+    def __init__(self, folder: Path | None, launcher: cc.Launcher | None):
+        self.folder = folder
+        self.launcher = launcher
+
+    def readable(self) -> bool:
+        try:
+            return bool(self.folder) and self.folder.is_dir()
+        except OSError:
+            return False
+
+    def mode(self) -> str:
+        try:
+            return (self.folder / ".factory-mode").read_text(encoding="utf-8").strip()
+        except (OSError, TypeError):
+            return "none"
+
+    def _inside(self, rel: str) -> Path | None:
+        if not rel or "\\" in rel or rel.startswith("/") or ".." in rel.split("/"):
+            return None
+        return self.folder / rel
+
+    def has_file(self, rel: str) -> bool:
+        p = self._inside(rel)
+        try:
+            return p is not None and p.is_file()
+        except OSError:
+            return False
+
+    def files(self, rel_dir: str, pattern: str = "*") -> list[str]:
+        p = self._inside(rel_dir)
+        try:
+            return sorted(f.name for f in p.glob(pattern) if f.is_file()) if p else []
+        except OSError:
+            return []
+
+    def has_commit(self, sha: str) -> bool:
+        """`git cat-file -e <sha>^{commit}` in the workshop: read only."""
+        import subprocess
+        if not SHA.match(sha) or self.launcher is None:
+            return False
+        try:
+            r = subprocess.run(self.launcher.argv_git(["cat-file", "-e", sha + "^{commit}"]),
+                               cwd=self.launcher.run_cwd(), capture_output=True, timeout=60,
+                               stdin=subprocess.DEVNULL)
+            return r.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+
+class Runner:
+    def __init__(self, desk, keep_awake: KeepAwake | None = None):
+        self.desk = desk
+        self.db = desk.db
+        self.s = desk.s
+        self.keep_awake = keep_awake or KeepAwake()
+        self.bridge = br.Bridge(self.s.listening_tickets_dir, self.s.listening_answers_dir)
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.running_stage: int | None = None
+        with self.db.conn() as c:
+            c.executescript(RUNNER_SCHEMA)
+        self._recover()
+
+    # ----- setup -----
+
+    @property
+    def on(self) -> bool:
+        return self.s.runner in ("wsl", "direct")
+
+    def launcher(self) -> cc.Launcher | None:
+        if self.s.runner == "wsl":
+            return cc.Launcher("wsl", list(self.s.runner_claude), distro=self.s.runner_wsl_distro,
+                               wsl_cwd=self.s.runner_workshop_wsl)
+        if self.s.runner == "direct":
+            return cc.Launcher("direct", list(self.s.runner_claude),
+                               cwd=self.s.factory_workshop_dir)
+        return None
+
+    def workshop(self) -> Workshop:
+        return Workshop(self.s.factory_workshop_dir, self.launcher())
+
+    def cap(self, kind: str) -> float:
+        return float(self.s.runner_caps_usd.get(kind, DEFAULT_CAPS[kind]))
+
+    def max_turns(self, kind: str) -> int:
+        return int(self.s.runner_max_turns.get(kind, DEFAULT_TURNS[kind]))
+
+    def time_limit_s(self, kind: str) -> float:
+        return 60.0 * float(self.s.runner_time_limits_min.get(kind, DEFAULT_MINUTES[kind]))
+
+    def _recover(self) -> None:
+        """After a restart: a call that was running is over, and its stage is "interrupted".
+        Nothing runs again on its own (decision 6)."""
+        at = now()
+        with self.db.conn() as c:
+            c.execute("UPDATE runner_calls SET outcome='interrupted', finished_at=? WHERE"
+                      " finished_at IS NULL", (at,))
+            for st in c.execute("SELECT id FROM runner_stages WHERE status='running'").fetchall():
+                c.execute("UPDATE runner_stages SET status='interrupted', reason=?, updated_at=?"
+                          " WHERE id=?",
+                          ("Cut off when Order Desk stopped. Not run again on its own: it may "
+                           "already have spent money and made renders. Resume carries on in the "
+                           "same session, told to read git status and docs/STATUS.md first; "
+                           "Start again opens a new session.", at, st["id"]))
+
+    # ----- the key -----
+
+    def key(self) -> str:
+        f = self.s.runner_key_file
+        if not f:
+            raise RunnerError("No key file is set (runner_key_file).")
+        try:
+            f.resolve().relative_to(REPO_ROOT.resolve())
+        except ValueError:
+            pass
+        else:
+            raise RunnerError("The runner's key file is inside the repo. Keep it outside, so "
+                              "it can never be committed.")
+        try:
+            k = f.read_text(encoding="utf-8").splitlines()[0].strip()
+        except (OSError, IndexError):
+            k = ""
+        if not k:
+            raise RunnerError("The runner's key file is missing or empty.")
+        return k
+
+    # ----- the state switch -----
+
+    def paused(self) -> bool:
+        r = self.db.one("SELECT value FROM runner_state WHERE key='paused'")
+        return bool(r and r["value"] == "1")
+
+    def set_paused(self, person: Person, paused: bool) -> None:
+        self.db.run("INSERT INTO runner_state(key, value) VALUES ('paused', ?) ON CONFLICT(key)"
+                    " DO UPDATE SET value=excluded.value", "1" if paused else "0")
+        self.db.event(person.name, "runner paused" if paused else "runner unpaused")
+
+    # ----- spend -----
+
+    def _spent(self, where: str, *args) -> float:
+        # A call whose cost is not known yet (running, or cut off) counts as its cap.
+        r = self.db.one("SELECT COALESCE(SUM(COALESCE(k.cost_usd, k.cap_usd)), 0) s FROM"
+                        " runner_calls k JOIN runner_stages st ON st.id = k.stage_id WHERE "
+                        + where, *args)
+        return round(r["s"], 2)
+
+    def spent_order(self, oid: int) -> float:
+        return self._spent("st.order_id = ?", oid)
+
+    def spent_today(self) -> float:
+        return self._spent("k.started_at LIKE ?", today_prefix() + "%")
+
+    # ----- lanes and stages -----
+
+    def lane(self, oid: int) -> dict | None:
+        r = self.db.one("SELECT * FROM runner_lanes WHERE order_id=?", oid)
+        return dict(r) if r else None
+
+    def stages(self, oid: int) -> list[dict]:
+        return [self._stage(r) for r in self.db.all(
+            "SELECT * FROM runner_stages WHERE order_id=? ORDER BY id", oid)]
+
+    def stage(self, sid: int) -> dict:
+        r = self.db.one("SELECT * FROM runner_stages WHERE id=?", sid)
+        if r is None:
+            raise RunnerError("No such stage.")
+        return self._stage(r)
+
+    def calls(self, sid: int) -> list[dict]:
+        return [{**dict(r), "denials": json.loads(r["denials_json"] or "[]")}
+                for r in self.db.all("SELECT * FROM runner_calls WHERE stage_id=? ORDER BY id",
+                                     sid)]
+
+    def _stage(self, r) -> dict:
+        d = dict(r)
+        d["result"] = json.loads(d["result_json"]) if d.get("result_json") else None
+        d["tickets"] = json.loads(d.get("tickets_json") or "[]")
+        d["name"] = KIND_NAMES[d["kind"]]
+        d["status_text"] = STATUS.get(d["status"], d["status"])
+        d["cost"] = self._spent("k.stage_id = ?", d["id"])
+        return d
+
+    def _add_stage(self, c, oid: int, kind: str, by: str, status: str, reason: str = "",
+                   **cols) -> int:
+        names = ["order_id", "kind", "status", "reason", "created_at", "created_by",
+                 "updated_at", *cols]
+        at = now()
+        vals = [oid, kind, status, reason, at, by, at, *cols.values()]
+        cur = c.execute(f"INSERT INTO runner_stages({', '.join(names)}) VALUES"
+                        f" ({', '.join('?' * len(names))})", vals)
+        return cur.lastrowid
+
+    def _set(self, c, sid: int, status: str, reason: str = "", **cols) -> None:
+        sets = ", ".join(["status=?", "reason=?", "updated_at=?"] + [f"{k}=?" for k in cols])
+        c.execute(f"UPDATE runner_stages SET {sets} WHERE id=?",
+                  [status, reason, now(), *cols.values(), sid])
+
+    def _need_producer(self, person: Person) -> None:
+        if person.role != "producer":
+            raise RunnerError("Only the producer does this step.")
+
+    def start_lane(self, person: Person, oid: int, project: str) -> None:
+        """A catalogue order's factory lane (decision 8). Nothing runs until the producer has
+        put the brief in place."""
+        o = self.desk.order(oid)
+        project = project.strip()
+        if not NAME.match(project):
+            raise RunnerError("The factory project is a folder name under projects/: lower "
+                              "case letters, digits, dots, dashes and underscores.")
+        if self.lane(oid):
+            raise RunnerError("This order already has a factory lane.")
+        with self.db.conn() as c:
+            c.execute("INSERT INTO runner_lanes(order_id, project, started_by, started_at)"
+                      " VALUES (?,?,?,?)", (oid, project, person.name, now()))
+            self._add_stage(c, oid, "brief_in_place", person.name, "waiting_person",
+                            f"Put the client's brief in projects/{project}/brief/ in the "
+                            "workshop, then click.")
+        self.db.event(person.name, "factory lane started", o["id"], project=project)
+
+    def brief_in_place(self, person: Person, sid: int) -> None:
+        self._need_producer(person)
+        st = self._gate(sid, "brief_in_place")
+        project = self.lane(st["order_id"])["project"]
+        ws = self.workshop()
+        if not ws.readable():
+            raise RunnerError("Order Desk can't read the workshop (factory_workshop_dir).")
+        if not ws.files(f"projects/{project}/brief"):
+            raise RunnerError(f"projects/{project}/brief/ in the workshop is empty or missing.")
+        with self.db.conn() as c:
+            self._set(c, sid, "done", done_by=person.name, done_at=now())
+            self._add_stage(c, st["order_id"], "draft_specs", person.name, "queued")
+        self.db.event(person.name, "brief in place", st["order_id"], project=project)
+
+    def stems_in_place(self, oid: int) -> list[str]:
+        """The stem specs the producer has put in projects/<project>/stems/, read only."""
+        lane = self.lane(oid)
+        if not lane:
+            return []
+        return [n[:-5] for n in self.workshop().files(f"projects/{lane['project']}/stems",
+                                                      "*.yaml")]
+
+    def make_overnight(self, person: Person, sid: int, stem_ids: list[str]) -> None:
+        self._need_producer(person)
+        st = self._gate(sid, "specs_in_place")
+        oid = st["order_id"]
+        lane = self.lane(oid)
+        ws = self.workshop()
+        if not ws.has_file(f"projects/{lane['project']}/project.yaml"):
+            raise RunnerError(f"projects/{lane['project']}/project.yaml is not in the workshop "
+                              "yet. Move the drafts into projects/ and commit first.")
+        in_place = set(self.stems_in_place(oid))
+        stem_ids = [s for s in dict.fromkeys(x.strip() for x in stem_ids) if s]
+        if not stem_ids:
+            raise RunnerError("Tick at least one stem to make.")
+        bad = [s for s in stem_ids if not NAME.match(s) or s not in in_place]
+        if bad:
+            raise RunnerError("Not in projects/" + lane["project"] + "/stems/: "
+                              + ", ".join(bad) + ".")
+        with self.db.conn() as c:
+            self._set(c, sid, "done", done_by=person.name, done_at=now())
+            for s in stem_ids:
+                self._add_stage(c, oid, "make_stem", person.name, "queued", stem_id=s)
+        self.db.event(person.name, "make overnight", oid, stems=stem_ids)
+
+    def _gate(self, sid: int, kind: str) -> dict:
+        st = self.stage(sid)
+        if st["kind"] != kind or st["status"] != "waiting_person":
+            raise RunnerError("That step is not waiting.")
+        return st
+
+    def retry(self, person: Person, sid: int, how: str) -> None:
+        """Resume (the same session) or Start again (a new session), by a person only."""
+        self._need_producer(person)
+        st = self.stage(sid)
+        if st["kind"] not in RUNNER_KINDS or st["status"] not in RETRYABLE:
+            raise RunnerError("That stage is not waiting for a person.")
+        if how == "resume":
+            if not st["session_id"]:
+                raise RunnerError("This stage has no session to resume. Start it again.")
+            if st["kind"] == "read_answers":
+                raise RunnerError("A read stage resumes its make session by itself. Start it "
+                                  "again.")
+            resume_next, session = 1, st["session_id"]
+        elif how == "again":
+            if st["kind"] == "read_answers":
+                # It has no session of its own: it resumes the make stage's session again.
+                resume_next, session = 1, st["session_id"]
+            else:
+                resume_next, session = 0, None
+        else:
+            raise RunnerError("Resume or Start again.")
+        with self.db.conn() as c:
+            self._set(c, sid, "queued", resume_next=resume_next, session_id=session,
+                      queued_by=person.name)
+        self.db.event(person.name, "stage resumed" if how == "resume" else "stage started again",
+                      st["order_id"], stage=sid, kind=st["kind"], stem=st["stem_id"])
+
+    # ----- before every call -----
+
+    def preflight(self, st: dict) -> list[str]:
+        """Every reason not to make this call, checked before anything starts."""
+        kind = st["kind"]
+        errs = []
+        if not self.on:
+            return ["The runner is off in the settings (runner)."]
+        if not self.s.runner_model:
+            errs.append("No model is set (runner_model).")
+        try:
+            self.key()
+        except RunnerError as e:
+            errs.append(str(e))
+        errs += self._where_errors()
+        mode = self.workshop().mode()
+        if mode == "production":
+            errs.append("The folder says it is production (.factory-mode). The runner never "
+                        "works in production.")
+        elif mode not in MODES[kind]:
+            errs.append(f"The workshop is in mode {mode!r}; {KIND_NAMES[kind].lower()} needs "
+                        + " or ".join(repr(m) for m in MODES[kind]) + ". Only the producer "
+                        "switches modes.")
+        cap = self.cap(kind)
+        so, sd = self.spent_order(st["order_id"]), self.spent_today()
+        if so + cap > self.s.runner_cap_order_usd + 1e-9:
+            errs.append(f"This call's cap of USD {cap:.2f} could take the order to USD "
+                        f"{so + cap:.2f}, over its runner cap of USD "
+                        f"{self.s.runner_cap_order_usd:.2f}.")
+        if sd + cap > self.s.runner_cap_day_usd + 1e-9:
+            errs.append(f"This call's cap of USD {cap:.2f} could take today to USD "
+                        f"{sd + cap:.2f}, over the runner's daily cap of USD "
+                        f"{self.s.runner_cap_day_usd:.2f}.")
+        return errs
+
+    def _where_errors(self) -> list[str]:
+        """The call runs in the workshop, never in production."""
+        errs = []
+        folder = self.s.factory_workshop_dir
+        if not folder:
+            return ["No workshop is set (factory_workshop_dir)."]
+        if not self.workshop().readable():
+            errs.append("Order Desk can't read the workshop (factory_workshop_dir).")
+        if self.s.runner == "wsl":
+            where = self.s.runner_workshop_wsl
+            if not where.startswith("/"):
+                return errs + ["runner_workshop_wsl must be the workshop's path inside WSL."]
+            seen = cc.to_wsl(folder, self.s.runner_wsl_distro)
+            if seen != where:
+                errs.append("factory_workshop_dir and runner_workshop_wsl are not the same "
+                            "folder.")
+        else:
+            where = str(Path(folder).resolve())
+        prod = self.s.runner_production_dir
+        name = where.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+        if name == "stem-factory":
+            errs.append("That folder has the production copy's name (stem-factory). The runner "
+                        "works only in the workshop.")
+        if prod:
+            a = where.replace("\\", "/").rstrip("/").lower()
+            b = (prod if self.s.runner == "wsl" else str(Path(prod).resolve())
+                 ).replace("\\", "/").rstrip("/").lower()
+            if a == b or a.startswith(b + "/") or b.startswith(a + "/"):
+                errs.append("That folder is the production copy (runner_production_dir). The "
+                            "runner works only in the workshop.")
+        return errs
+
+    # ----- the call -----
+
+    def _prompt(self, st: dict, project: str) -> str:
+        k = st["kind"]
+        if k == "draft_specs":
+            return (f"Workflow G, steps 2 and 3, for project {project}: read the brief in "
+                    f"projects/{project}/brief/, draft drafts/{project}/, and run the spec "
+                    f"check on drafts/{project}. Do not change projects/.")
+        if k == "make_stem":
+            p = (f"Workflow C, steps 1 to 8, for project {project}, stem {st['stem_id']}. "
+                 "Then write one Order picks ticket for the variants and stop.")
+            if st["round"] > 1:
+                p += (f" This is round {st['round']}: the answers to ticket {st['ticket_id']} "
+                      "ask for a change. Read them first, as LISTENING_TICKETS.md section 6 "
+                      "says.")
+            return p
+        return f"answers ready: {st['ticket_id']}"
+
+    def _instructions(self, kind: str) -> Path:
+        """The stage's instructions, one file for --append-system-prompt-file, kept in Order
+        Desk's own data folder."""
+        out = self.s.data_dir / "runner" / f"{kind}.md"
+        text = ((INSTRUCTIONS / "_common.md").read_text(encoding="utf-8") + "\n"
+                + (INSTRUCTIONS / f"{kind}.md").read_text(encoding="utf-8"))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if not out.is_file() or out.read_text(encoding="utf-8") != text:
+            out.write_text(text, encoding="utf-8")
+        return out
+
+    def allow_list(self, kind: str, project: str, stem_id: str = "") -> list[str]:
+        """First drafts, written before any real session. Stop 3 replaces them with lists
+        found from a real session's refusals, and the producer reviews them."""
+        py = ".venv/bin/python"
+        base = ["Read", "Glob", "Grep", "Bash(cat .factory-mode)", "Bash(git status *)",
+                "Bash(git status)", "Bash(git log *)", "Bash(git diff *)"]
+        if kind == "draft_specs":
+            return base + [f"Write(./drafts/{project}/**)", f"Edit(./drafts/{project}/**)",
+                           f"Bash({py} -m core.qc.spec check *)"]
+        if kind == "make_stem":
+            return base + [f"Write(./generators/{project}/**)",
+                           f"Edit(./generators/{project}/**)",
+                           f"Bash({py} -m core.qc.spec show *)", f"Bash({py} -m core.qc.run *)",
+                           f"Bash({py} generators/{project}/*)",
+                           f"Bash(git add generators/{project}/*)", "Bash(git commit *)"]
+        return base + [f"Write(./drafts/{project}/**)", f"Edit(./drafts/{project}/**)"]
+
+    def _previous_reported(self, session_id: str) -> float:
+        r = self.db.one("SELECT MAX(cost_reported_usd) m FROM runner_calls WHERE session_id=?",
+                        session_id)
+        return float(r["m"] or 0.0)
+
+    def run_stage(self, sid: int) -> None:
+        """One call for one queued stage, with every check first."""
+        st = self.stage(sid)
+        if st["status"] != "queued":
+            return
+        errs = self.preflight(st)
+        if errs:
+            with self.db.conn() as c:
+                self._set(c, sid, "refused", " ".join(errs))
+            self.db.event("runner", "stage refused", st["order_id"], stage=sid, reasons=errs)
+            return
+        heavy = st["kind"] in HEAVY
+        if heavy:
+            self.desk.heavy_lock.acquire()
+            self.desk.heavy_running += 1
+            self.desk.heavy_max_seen = max(self.desk.heavy_max_seen, self.desk.heavy_running)
+        try:
+            self._call(st, st["queued_by"])
+        except Exception as e:
+            # Never left "running": the stage waits for a person, with what happened.
+            msg = f"Order Desk could not finish this call: {type(e).__name__}: {e}"
+            with self.db.conn() as c:
+                c.execute("UPDATE runner_calls SET outcome='failed_here', finished_at=? WHERE"
+                          " stage_id=? AND finished_at IS NULL", (now(), sid))
+                self._set(c, sid, "needs_person", msg)
+            self.db.event("runner", "stage needs a person", st["order_id"], stage=sid,
+                          error=msg)
+        finally:
+            if heavy:
+                self.desk.heavy_running -= 1
+                self.desk.heavy_lock.release()
+
+    def _call(self, st: dict, by: str) -> None:
+        sid, kind = st["id"], st["kind"]
+        project = self.lane(st["order_id"])["project"]
+        launcher = self.launcher()
+        key = self.key()
+        if kind == "read_answers":
+            resume, session = True, st["session_id"]
+        elif st["resume_next"] and st["session_id"]:
+            resume, session = True, st["session_id"]
+        else:
+            resume, session = False, str(uuid.uuid4())
+        if resume and not session:
+            with self.db.conn() as c:
+                self._set(c, sid, "needs_person", "There is no session to resume.")
+            return
+        call = cc.Call(prompt=self._prompt(st, project),
+                       allowed=self.allow_list(kind, project, st["stem_id"]),
+                       schema=result_schema(kind), model=self.s.runner_model,
+                       max_budget_usd=self.cap(kind), max_turns=self.max_turns(kind),
+                       instructions=self._instructions(kind),
+                       time_limit_s=self.time_limit_s(kind),
+                       session_id=None if resume else session,
+                       resume=session if resume else None)
+        version = cc.version(launcher)
+        before = self._previous_reported(session) if resume else 0.0
+        # Written before the call: a crash from here on leaves the stage "interrupted".
+        with self.db.conn() as c:
+            cur = c.execute(
+                "INSERT INTO runner_calls(stage_id, started_at, started_by, session_id, resumed,"
+                " model, claude_version, cap_usd, outcome) VALUES (?,?,?,?,?,?,?,?, 'running')",
+                (sid, now(), by, session, int(resume), call.model, version, call.max_budget_usd))
+            call_id = cur.lastrowid
+            self._set(c, sid, "running", session_id=session, resume_next=0)
+        self.running_stage = sid
+
+        def started(pid: int) -> None:
+            self.db.run("UPDATE runner_calls SET pid=? WHERE id=?", pid, call_id)
+
+        try:
+            o = cc.run(call, launcher, key, grace_s=self.s.runner_stop_grace_s,
+                       on_start=started, stop=self._stop)
+        except cc.CallError as e:
+            o = cc.Outcome("could_not_start", output_tail=cc.scrub(str(e), key))
+        finally:
+            self.running_stage = None
+        if o.outcome == "stopped":
+            # Order Desk is stopping: the same as a crash, so the stage waits for a person.
+            o.outcome = "interrupted"
+        cost = None
+        if o.cost_reported_usd is not None:
+            # A resumed session reports what the whole session spent (Claude Code docs), so
+            # only the difference is this call's.
+            rep = o.cost_reported_usd
+            cost = round(rep - before, 6) if resume and rep >= before else rep
+        status, reason, result = self._judge(st, o)
+        with self.db.conn() as c:
+            c.execute("UPDATE runner_calls SET finished_at=?, cost_reported_usd=?, cost_usd=?,"
+                      " num_turns=?, outcome=?, denials_json=?, output_tail=? WHERE id=?",
+                      (now(), o.cost_reported_usd, cost, o.num_turns, o.outcome,
+                       cc.scrub(json.dumps(o.denials), key), o.output_tail, call_id))
+            if o.session_id and o.session_id != session:
+                reason = (reason + " " if reason else "") + (
+                    f"The call reported session {o.session_id}, not {session}.")
+                status = "needs_person"
+            self._set(c, sid, status, reason,
+                      result_json=json.dumps(result) if result is not None else None,
+                      tickets_json=json.dumps((result or {}).get("tickets", [])
+                                              if status == "needs_ear" else st["tickets"]))
+            self._after(c, st, status, result)
+        self.db.event("runner", f"stage {status}", st["order_id"], stage=sid, kind=kind,
+                      stem=st["stem_id"], outcome=o.outcome, cost_usd=cost)
+
+    def _judge(self, st: dict, o: cc.Outcome) -> tuple[str, str, dict | None]:
+        """The stage's status from the call. Nothing is taken on trust: every commit, ticket
+        and file the result names is looked for."""
+        kind = st["kind"]
+        limits = {
+            "time_limit": f"Stopped at its time limit of {self.time_limit_s(kind) / 60:g} "
+                          "minutes.",
+            "interrupted": "Cut off when Order Desk stopped. Not run again on its own.",
+            "budget": f"Stopped at its cost cap of USD {self.cap(kind):.2f}.",
+            "turns": f"Stopped at its turn limit of {self.max_turns(kind)}.",
+            "no_result": "The call ended without a result. Its last output is on the stage's "
+                         "page.",
+            "could_not_start": "The call could not start: " + o.output_tail,
+            "error": "The call ended in an error"
+                     + (f" ({o.subtype})" if o.subtype else "") + ".",
+        }
+        if o.outcome != "ok":
+            status = "interrupted" if o.outcome == "interrupted" else "needs_person"
+            return status, limits.get(o.outcome, o.outcome), o.structured
+        r = o.structured
+        errs = check_result(kind, st["stem_id"], r)
+        if errs:
+            return "needs_person", "The result does not have the agreed shape: " + " ".join(
+                errs), r if isinstance(r, dict) else None
+        if o.denials:
+            names = sorted({str(d.get("tool_name", "a tool")) if isinstance(d, dict) else "a tool"
+                            for d in o.denials})
+            return ("needs_person", f"{len(o.denials)} tool call"
+                    f"{'s were' if len(o.denials) != 1 else ' was'} refused ("
+                    + ", ".join(names) + "); they are listed with the calls.", r)
+        missing = self._verify(r)
+        if missing:
+            return "needs_person", "The result names what is not there: " + "; ".join(
+                missing) + ".", r
+        s = r["status"]
+        if kind == "make_stem" and s in ("done", "needs_ear"):
+            if not r["tickets"]:
+                return "needs_person", ("The stem passed, but no listening ticket was written. "
+                                        "A person has to hear the variants."), r
+            return "needs_ear", "", r
+        if s in ("done", "change"):
+            return "done", "", r
+        reasons = {"blocked": "Did not pass within the session's design renders.",
+                   "spec_issue": "The spec has a problem a person must answer.",
+                   "needs_person": "The session stopped for a person.",
+                   "failed": "The session reports that it failed."}
+        return s, reasons.get(s, ""), r
+
+    def _verify(self, r: dict) -> list[str]:
+        ws = self.workshop()
+        out = []
+        for sha in r.get("commits") or []:
+            if not ws.has_commit(sha):
+                out.append(f"commit {sha}")
+        for tid in r.get("tickets") or []:
+            try:
+                t = self.bridge.load(tid)
+            except br.BridgeError:
+                out.append(f"ticket {tid}")
+                continue
+            if not t.ok:
+                out.append(f"ticket {tid} ({' '.join(t.errors)})")
+        for f in r.get("files") or []:
+            if not isinstance(f, str) or not ws.has_file(f):
+                out.append(f"file {f}")
+        return out
+
+    def _after(self, c, st: dict, status: str, result: dict | None) -> None:
+        """The stage that follows a finished one."""
+        oid = st["order_id"]
+        if st["kind"] == "draft_specs" and status == "done":
+            project = self.lane(oid)["project"]
+            self._add_stage(c, oid, "specs_in_place", "runner", "waiting_person",
+                            f"Compare drafts/{project}/ with the brief, move the drafts into "
+                            f"projects/{project}/, commit, then tick the stems to make.")
+        if st["kind"] == "read_answers" and status == "done" and result \
+                and result["status"] == "change":
+            make = self.stage(st["parent_id"])
+            self._add_stage(c, oid, "make_stem", "runner", "queued", stem_id=make["stem_id"],
+                            round=make["round"] + 1, ticket_id=st["ticket_id"],
+                            parent_id=make["id"])
+
+    # ----- answers -----
+
+    def watch_answers(self) -> int:
+        """A read stage for each answered ticket, once. Returns how many were added."""
+        added = 0
+        for st in self.db.all("SELECT * FROM runner_stages WHERE status='needs_ear'"):
+            tickets = json.loads(st["tickets_json"] or "[]")
+            answered = [t for t in tickets if self.bridge.answered(t)]
+            with self.db.conn() as c:
+                for t in answered:
+                    have = c.execute("SELECT 1 FROM runner_stages WHERE kind='read_answers'"
+                                     " AND ticket_id=?", (t,)).fetchone()
+                    if not have:
+                        self._add_stage(c, st["order_id"], "read_answers", "runner", "queued",
+                                        stem_id=st["stem_id"], ticket_id=t,
+                                        parent_id=st["id"], session_id=st["session_id"],
+                                        round=st["round"])
+                        added += 1
+                if tickets and len(answered) == len(tickets):
+                    self._set(c, st["id"], "answered")
+        return added
+
+    # ----- the loop -----
+
+    def next_queued(self) -> dict | None:
+        r = self.db.one("SELECT * FROM runner_stages WHERE status='queued' ORDER BY id LIMIT 1")
+        return dict(r) if r else None
+
+    def tick(self) -> bool:
+        """One turn of the runner: look for answers, then run the next queued stage unless
+        paused. Returns True if a stage ran."""
+        self.watch_answers()
+        if self.paused() or not self.on:
+            return False
+        st = self.next_queued()
+        if st is None:
+            return False
+        self.run_stage(st["id"])
+        return True
+
+    def drain(self) -> None:
+        """Run until nothing is queued (tests)."""
+        while self.tick():
+            pass
+
+    def start(self) -> None:
+        if not self.on or self._thread is not None:
+            return
+
+        def loop() -> None:
+            try:
+                while not self._stop.is_set():
+                    try:
+                        self.watch_answers()
+                        busy = (not self.paused()) and self.next_queued() is not None
+                        if busy:
+                            self.keep_awake.hold()
+                            self.tick()
+                        else:
+                            self.keep_awake.release()
+                            self._stop.wait(2.0)
+                    except Exception as e:  # keep the loop alive; say what happened
+                        self.db.event("runner", "runner error", None,
+                                      error=f"{type(e).__name__}: {e}")
+                        self._stop.wait(10.0)
+            finally:
+                self.keep_awake.release()
+
+        self._thread = threading.Thread(target=loop, daemon=True, name="orderdesk-runner")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=self.s.runner_stop_grace_s + 30)
+
+    # ----- for the screens -----
+
+    def stamp(self) -> str:
+        """Changes whenever any stage changes or the switch moves."""
+        r = self.db.one("SELECT COUNT(*) n, COALESCE(MAX(updated_at), '') u, COALESCE("
+                        "SUM(id * LENGTH(status)), 0) h FROM runner_stages")
+        return f"{r['n']}.{r['u']}.{r['h']}.{int(self.paused())}"
+
+    def summary(self, oid: int) -> dict | None:
+        """The order's factory lane in a line: stems made, waiting, spend against the cap."""
+        lane = self.lane(oid)
+        if not lane:
+            return None
+        stages = self.stages(oid)
+        makes = [s for s in stages if s["kind"] == "make_stem"]
+        latest = {}
+        for s in makes:
+            latest[s["stem_id"]] = s
+        wait_person = [s for s in stages if s["status"] in WAITING_ON_PERSON]
+        ears = [s for s in stages if s["status"] == "needs_ear"]
+        running = [s for s in stages if s["status"] == "running"]
+        queued = [s for s in stages if s["status"] == "queued"]
+        made = sum(1 for s in latest.values() if s["status"] in ("needs_ear", "answered", "done"))
+        if wait_person:
+            s = wait_person[0]
+            waiting = (f"{s['name']}{' ' + s['stem_id'] if s['stem_id'] else ''}: "
+                       f"{s['status_text']}")
+        elif ears:
+            waiting = f"{len(ears)} factory ticket{'s' if len(ears) != 1 else ''} for ears"
+        elif running:
+            waiting = f"the runner ({running[0]['name'].lower()})"
+        elif queued:
+            waiting = f"the runner ({len(queued)} queued)"
+        else:
+            waiting = "nothing"
+        return {"project": lane["project"], "stems": len(latest), "made": made,
+                "waiting": waiting, "person": bool(wait_person), "spent": self.spent_order(oid),
+                "cap": self.s.runner_cap_order_usd}

@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% set nav = 'orders' %}
+{% block title %}{{ st.name }}{% endblock %}
+{% block watch %}1{% endblock %}
+{% block body %}
+{% set pills = {'done': 'lime', 'answered': 'lime', 'needs_ear': 'ochre', 'waiting_person': 'ochre',
+                'needs_person': 'clay', 'blocked': 'clay', 'spec_issue': 'clay', 'failed': 'clay',
+                'interrupted': 'clay', 'refused': 'clay'} %}
+<div class="kicker"><a href="/orders">Orders</a> · <a href="/orders/{{ o.id }}#factory">Order {{ o.id }}, {{ o.zone }}</a> · Factory lane · <span class="mono">projects/{{ lane.project }}/</span></div>
+<div class="page-head">
+  <h1>{{ st.name }}{% if st.stem_id %} <span class="mono" style="font-size:inherit">{{ st.stem_id }}</span>{% endif %}{% if st.round > 1 %} <span class="dim">round {{ st.round }}</span>{% endif %}</h1>
+  <span class="pill {{ pills.get(st.status, '') }}">{{ st.status_text }}</span>
+</div>
+{% if note %}<div class="notice warn">{{ note }}</div>{% endif %}
+{% if st.reason %}<div class="notice{{ ' warn' if st.status in ('needs_person', 'blocked', 'spec_issue', 'failed', 'interrupted', 'refused') }}">{{ st.reason }}</div>{% endif %}
+
+{% if retryable %}
+<div class="card">
+  {% if person and person.role == 'producer' %}
+  <p style="margin-top:0">Nothing runs again on its own. Look at the result and the last output below first.</p>
+  <div class="actions" style="display:flex;gap:12px;flex-wrap:wrap">
+    {% if st.session_id and st.kind != 'read_answers' %}
+    <form method="post" action="/runner/stages/{{ st.id }}/retry"><input type="hidden" name="how" value="resume"><button type="submit">Resume</button></form>
+    {% endif %}
+    <form method="post" action="/runner/stages/{{ st.id }}/retry"><input type="hidden" name="how" value="again"><button type="submit" class="quiet">Start again</button></form>
+  </div>
+  <p class="dim" style="font-size:13px">Resume carries on in the same session, told to read git status and docs/STATUS.md first. Start again opens a new session{% if st.kind == 'read_answers' %} (a read stage always resumes its make session){% endif %}. Each call has its own cost cap.</p>
+  {% else %}<p class="dim" style="margin:0">The producer decides whether to resume or start again.</p>{% endif %}
+</div>
+{% endif %}
+
+<h2>Result</h2>
+{% if st.result %}
+<label>Claude's summary, word for word</label>
+<pre class="said">{{ st.result.summary }}</pre>
+<table>
+  <tr><th>Status given</th><td class="mono">{{ st.result.status }}</td></tr>
+  <tr><th>Commits</th><td class="mono">{{ st.result.commits|join(', ') or 'none' }}</td></tr>
+  <tr><th>Tickets</th><td>{% for t in st.result.tickets %}<a class="mono" href="/listen/factory/{{ t }}">{{ t }}</a>{{ ', ' if not loop.last }}{% else %}none{% endfor %}</td></tr>
+  <tr><th>Files</th><td class="mono">{% for f in st.result.files %}<div>{{ f }}</div>{% else %}none{% endfor %}</td></tr>
+  <tr><th>Spec issues</th><td class="mono">{{ st.result.spec_issues|join(', ') or 'none' }}</td></tr>
+  <tr><th>Renders</th><td class="mono">{{ st.result.renders }}</td></tr>
+</table>
+{% else %}<p class="dim">No result yet.</p>{% endif %}
+
+<h2>Calls</h2>
+{% if calls %}
+<div style="overflow-x:auto"><table>
+  <tr><th>Started</th><th>By</th><th>Session</th><th>Cap</th><th>Reported</th><th>Counted</th><th>Turns</th><th>Ended</th></tr>
+  {% for k in calls %}
+  <tr><td class="mono dim nowrap">{{ k.started_at[:19].replace('T', ' ') }}</td><td>{{ k.started_by }}</td>
+    <td class="mono nowrap" title="{{ k.session_id }}">{{ k.session_id[:8] }}{% if k.resumed %} <span class="dim">resumed</span>{% endif %}</td>
+    <td class="mono nowrap">USD {{ '%.2f'|format(k.cap_usd) }}</td>
+    <td class="mono nowrap">{{ ('USD %.4f'|format(k.cost_reported_usd)) if k.cost_reported_usd is not none else 'not known' }}</td>
+    <td class="mono nowrap">{{ ('USD %.4f'|format(k.cost_usd)) if k.cost_usd is not none else ('its cap, USD %.2f'|format(k.cap_usd)) }}</td>
+    <td class="mono">{{ k.num_turns if k.num_turns is not none else '' }}</td>
+    <td class="mono">{{ k.outcome }}</td></tr>
+  {% endfor %}
+</table></div>
+<p class="dim" style="font-size:13px">Session <span class="mono">{{ st.session_id or 'none yet' }}</span> · model {% for m in calls|map(attribute='model')|unique %}<span class="mono">{{ m }}</span>{{ ', ' if not loop.last }}{% endfor %} · Claude Code {% for v in calls|map(attribute='claude_version')|unique %}<span class="mono">{{ v or 'version not read' }}</span>{{ ', ' if not loop.last }}{% endfor %}</p>
+<p class="dim" style="font-size:13px">Costs are Claude Code's estimates, not the bill. A resumed session reports the whole session's cost, so only the difference is counted for that call.</p>
+{% set denied = calls[-1].denials %}
+{% if denied %}
+<h2>Refused tool calls</h2>
+<p class="dim" style="font-size:13px">Not on this stage's allow list, so Claude Code refused them. Nothing was asked of anyone.</p>
+<table>{% for d in denied %}<tr><td class="mono">{{ d.tool_name if d.tool_name is defined else d }}</td><td class="mono" style="white-space:pre-wrap">{{ (d.tool_input|tojson) if d.tool_input is defined else '' }}</td></tr>{% endfor %}</table>
+{% endif %}
+{% if calls[-1].output_tail %}
+<details><summary>The last call's output</summary><pre class="said">{{ calls[-1].output_tail }}</pre></details>
+{% endif %}
+{% else %}<p class="dim">No call yet.</p>{% endif %}
+{% endblock %}

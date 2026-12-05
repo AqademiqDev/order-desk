@@ -16,7 +16,8 @@ entry or a list (one entry per call, the last repeated):
 Entry keys: status, cost (USD, default 0.25), sleep (s), denials (n), subtype (an error
 subtype such as error_max_budget_usd), no_structured, no_output, bad_commit, missing_file,
 no_ticket, wrong_stage, stems (draft: the stem ids to draft), echo_key (prints the key on
-stderr, to test that it is scrubbed).
+stderr, to test that it is scrubbed), answer (read_sheet: the answer to give; default
+SHEET_ANSWER, a hotel lobby sheet), bad_shape (read_sheet: an answer missing its stems).
 
 Environment: FAKE_CLAUDE_STATE (a folder for its sessions and call log), FAKE_CLAUDE_PLAN,
 FAKE_TICKETS_DIR and FAKE_ANSWERS_DIR (the listening folders).
@@ -42,7 +43,56 @@ import fake_factory_session as ffs  # noqa: E402
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 FLAGS_WITH_VALUE = {"-p", "--output-format", "--json-schema", "--permission-mode",
                     "--allowedTools", "--disallowedTools", "--max-budget-usd", "--max-turns",
-                    "--model", "--append-system-prompt-file", "--session-id", "--resume"}
+                    "--model", "--append-system-prompt-file", "--session-id", "--resume",
+                    "--tools"}
+BOOL_FLAGS = {"--bare", "--strict-mcp-config"}
+
+
+def sourced(value, quote="", page=1):
+    return {"value": value, "quote": quote if value is not None else "",
+            "page": page if value is not None else None}
+
+
+def stem(label, name, word, beats, lufs, inst, page=3):
+    return {"label": label, "name": name, "engine_role": None, "notes": "",
+            "role_word": sourced(word, f"{label} {word}", page),
+            "length": sourced(beats, f"{beats} beats", page),
+            "target_lufs": sourced(lufs, f"{lufs} LUFS" if lufs is not None else "", page),
+            "instruments": sourced(inst, inst, page)}
+
+
+# A sheet like the hotel lobby brief, as its card reads (the pad at -20 LUFS).
+SHEET_ANSWER = {
+    "title": "Hotel Lobby Concept: Stem Production Brief",
+    "client_name": sourced("Example Hotels", "Example Hotels"),
+    "venue_name": sourced("Grand Example", "Grand Example lobby"),
+    "zone": sourced("Lobby", "Zone 1: Lobby"),
+    "musical_key": sourced("E-flat major", "E-flat major"),
+    "tempo_bpm": sourced(72, "72 BPM"),
+    "length_unit": sourced("beats", "lengths in beats"),
+    "vibe": sourced("Warm, unhurried lobby", "warm, unhurried"),
+    "target": sourced("venue", "hotel lobby"),
+    "generative_on": sourced(None),
+    "channels": sourced(1, "mono"),
+    "highpass_hz": sourced(90, "high-pass at 90 Hz", 2),
+    "highpass_slope_db_oct": sourced(12, "12 dB/oct", 2),
+    "speech_pocket": sourced(None),
+    "other_zones": [],
+    "stems": [
+        stem("R1", "Harmonic pad", "pad", 103, -20, "bowed strings"),
+        stem("R2a", "Harmonic movement", "movement", 127, -23, "felt piano chords"),
+        stem("R2b", "Harmonic movement, Night Hush", "movement", 127, -23, "felt piano chords"),
+        stem("R3", "Texture bed", "texture", 163, -36, "lobby air"),
+        stem("R4", "Rhythmic pulse", "pulse", 31, -26, "felt piano"),
+        stem("R5a", "Accents", "accent", 149, None, "harp"),
+        stem("R5b", "Accents, Night Hush", "accent", 149, None, "harp"),
+        stem("R6", "Foundation", "foundation", 79, -31, "two held notes"),
+    ],
+    "client_rules": [{"text": "No vocals", "quote": "no vocals", "page": 2},
+                     {"text": "Completely dry", "quote": "completely dry", "page": 2}],
+    "questions": [{"about": "generative_on", "question": "May generated audio be used?",
+                   "suggested_answer": "No: the sheet asks for factory stems only."}],
+}
 
 
 def fail(msg: str) -> int:
@@ -58,6 +108,9 @@ def parse(argv: list[str]) -> tuple[dict, list[str]]:
         if a in FLAGS_WITH_VALUE:
             opts[a] = argv[i + 1]
             i += 2
+        elif a in BOOL_FLAGS:
+            opts[a] = True
+            i += 1
         else:
             bare.append(a)
             i += 1
@@ -105,6 +158,17 @@ def main(argv: list[str]) -> int:
         if os.environ.get("FAKE_CLAUDE_PLAN") else {}
 
     kind = Path(opts["--append-system-prompt-file"]).stem
+    if kind == "read_sheet":
+        # The sheet reading: only reading, in a folder of its own with no CLAUDE.md.
+        if not opts.get("--bare") or not opts.get("--strict-mcp-config"):
+            return fail("a sheet is read with --bare and --strict-mcp-config")
+        if opts.get("--tools") != "Read" or opts.get("--allowedTools") != "Read":
+            return fail("a sheet reading may only Read")
+        if Path("CLAUDE.md").exists():
+            return fail("the sheet's folder holds a CLAUDE.md")
+        m = re.search(r"spec sheet (\S+) in this folder", opts["-p"])
+        if not m or not Path(m.group(1)).is_file():
+            return fail("the sheet named in the prompt is not in this folder")
     n = counts.get(kind, 0)
     counts[kind] = n + 1
     counts_file.write_text(json.dumps(counts))
@@ -151,6 +215,22 @@ def main(argv: list[str]) -> int:
     if entry.get("no_output"):
         print("something went wrong before the result", file=sys.stderr)
         return 1
+
+    if kind == "read_sheet":
+        answer = entry.get("answer", SHEET_ANSWER)
+        if entry.get("bad_shape"):
+            answer = {k: v for k, v in answer.items() if k != "stems"}
+        subtype = entry.get("subtype", "success")
+        out = {"type": "result", "subtype": subtype, "is_error": subtype != "success",
+               "duration_ms": 1234, "num_turns": 2, "result": "Read the sheet.",
+               "session_id": sid, "total_cost_usd": sess["cost"],
+               "permission_denials": [{"tool_name": "Bash", "tool_use_id": f"t{i}",
+                                       "tool_input": {"command": "curl example.com"}}
+                                      for i in range(int(entry.get("denials", 0)))]}
+        if not entry.get("no_structured") and subtype == "success":
+            out["structured_output"] = answer
+        print(json.dumps(out))
+        return 0 if subtype == "success" else 1
 
     commits, tickets, files = [], [], []
     status = entry.get("status")

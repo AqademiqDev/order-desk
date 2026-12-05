@@ -28,6 +28,7 @@ from pathlib import Path
 
 from . import bridge as br
 from . import claude_cli as cc
+from . import sheets as sh
 from .db import now, today_prefix
 from .settings import REPO_ROOT, Person
 
@@ -93,8 +94,8 @@ HEAVY = {"make_stem", "read_answers"}   # take the same lock as splits and confo
 # The workshop mode each runner stage needs (.factory-mode).
 MODES = {"draft_specs": ("make", "build"), "make_stem": ("make",), "read_answers": ("make",)}
 DEFAULT_CAPS = {"sheet": 1.0, "draft_specs": 2.0, "make_stem": 3.0, "read_answers": 1.0}
-DEFAULT_TURNS = {"draft_specs": 60, "make_stem": 200, "read_answers": 40}
-DEFAULT_MINUTES = {"draft_specs": 30, "make_stem": 120, "read_answers": 30}
+DEFAULT_TURNS = {"sheet": 10, "draft_specs": 60, "make_stem": 200, "read_answers": 40}
+DEFAULT_MINUTES = {"sheet": 10, "draft_specs": 30, "make_stem": 120, "read_answers": 30}
 
 KIND_NAMES = {"brief_in_place": "Brief in place", "draft_specs": "Draft specs",
               "specs_in_place": "Specs in place", "make_stem": "Make stem",
@@ -273,6 +274,8 @@ class Runner:
         self.running_stage: int | None = None
         with self.db.conn() as c:
             c.executescript(RUNNER_SCHEMA)
+            c.executescript(sh.SHEETS_SCHEMA)
+        self.sheets = sh.SheetReader(self)
         self._recover()
 
     # ----- setup -----
@@ -288,6 +291,21 @@ class Runner:
         if self.s.runner == "direct":
             return cc.Launcher("direct", list(self.s.runner_claude),
                                cwd=self.s.factory_workshop_dir)
+        return None
+
+    def sheet_launcher(self, folder: Path) -> cc.Launcher | None:
+        """A sheet is read in its own folder on this machine, never in the workshop: through
+        WSL with the factory's claude, or here with runner_sheet_claude (or runner_claude in
+        "direct" mode)."""
+        if self.s.runner == "wsl" and not self.s.runner_sheet_claude:
+            where = cc.to_wsl(folder, self.s.runner_wsl_distro)
+            if where is None:
+                raise RunnerError(f"{folder} can't be reached from WSL.")
+            return cc.Launcher("wsl", list(self.s.runner_claude),
+                               distro=self.s.runner_wsl_distro, wsl_cwd=where)
+        if self.on:
+            return cc.Launcher("direct", list(self.s.runner_sheet_claude or self.s.runner_claude),
+                               cwd=folder)
         return None
 
     def workshop(self) -> Workshop:
@@ -309,6 +327,11 @@ class Runner:
         with self.db.conn() as c:
             c.execute("UPDATE runner_calls SET outcome='interrupted', finished_at=? WHERE"
                       " finished_at IS NULL", (at,))
+            c.execute("UPDATE sheet_calls SET outcome='interrupted', finished_at=? WHERE"
+                      " finished_at IS NULL", (at,))
+            c.execute("UPDATE sheets SET status='interrupted', reason=?, updated_at=? WHERE"
+                      " status='reading'", ("Cut off when Order Desk stopped. Not read again "
+                                            "on its own: Read again starts a new call.", at))
             for st in c.execute("SELECT id FROM runner_stages WHERE status='running'").fetchall():
                 c.execute("UPDATE runner_stages SET status='interrupted', reason=?, updated_at=?"
                           " WHERE id=?",
@@ -358,11 +381,21 @@ class Runner:
                         + where, *args)
         return round(r["s"], 2)
 
+    def _sheet_spent(self, where: str, *args) -> float:
+        r = self.db.one("SELECT COALESCE(SUM(COALESCE(k.cost_usd, k.cap_usd)), 0) s FROM"
+                        " sheet_calls k JOIN sheets sh ON sh.id = k.sheet_id WHERE " + where,
+                        *args)
+        return round(r["s"], 2)
+
     def spent_order(self, oid: int) -> float:
-        return self._spent("st.order_id = ?", oid)
+        """The order's runner calls, its sheet's reading included."""
+        return round(self._spent("st.order_id = ?", oid)
+                     + self._sheet_spent("sh.order_id = ?", oid), 2)
 
     def spent_today(self) -> float:
-        return self._spent("k.started_at LIKE ?", today_prefix() + "%")
+        day = today_prefix() + "%"
+        return round(self._spent("k.started_at LIKE ?", day)
+                     + self._sheet_spent("k.started_at LIKE ?", day), 2)
 
     # ----- lanes and stages -----
 
@@ -594,12 +627,13 @@ class Runner:
             return p
         return f"answers ready: {st['ticket_id']}"
 
-    def _instructions(self, kind: str) -> Path:
+    def _instructions(self, kind: str, common: bool = True) -> Path:
         """The stage's instructions, one file for --append-system-prompt-file, kept in Order
-        Desk's own data folder."""
+        Desk's own data folder. common=False: the kind's own file alone (the sheet reading,
+        which is no factory session)."""
         out = self.s.data_dir / "runner" / f"{kind}.md"
-        text = ((INSTRUCTIONS / "_common.md").read_text(encoding="utf-8") + "\n"
-                + (INSTRUCTIONS / f"{kind}.md").read_text(encoding="utf-8"))
+        text = (((INSTRUCTIONS / "_common.md").read_text(encoding="utf-8") + "\n")
+                if common else "") + (INSTRUCTIONS / f"{kind}.md").read_text(encoding="utf-8")
         out.parent.mkdir(parents=True, exist_ok=True)
         if not out.is_file() or out.read_text(encoding="utf-8") != text:
             out.write_text(text, encoding="utf-8")
@@ -847,6 +881,10 @@ class Runner:
         self.watch_answers()
         if self.paused() or not self.on:
             return False
+        sheet = self.sheets.next_queued()
+        if sheet is not None:
+            self.sheets.run(sheet["id"])
+            return True
         st = self.next_queued()
         if st is None:
             return False
@@ -867,7 +905,9 @@ class Runner:
                 while not self._stop.is_set():
                     try:
                         self.watch_answers()
-                        busy = (not self.paused()) and self.next_queued() is not None
+                        busy = (not self.paused()) and (
+                            self.next_queued() is not None
+                            or self.sheets.next_queued() is not None)
                         if busy:
                             self.keep_awake.hold()
                             self.tick()
@@ -895,7 +935,7 @@ class Runner:
         """Changes whenever any stage changes or the switch moves."""
         r = self.db.one("SELECT COUNT(*) n, COALESCE(MAX(updated_at), '') u, COALESCE("
                         "SUM(id * LENGTH(status)), 0) h FROM runner_stages")
-        return f"{r['n']}.{r['u']}.{r['h']}.{int(self.paused())}"
+        return f"{r['n']}.{r['u']}.{r['h']}.{int(self.paused())}.{self.sheets.stamp()}"
 
     def summary(self, oid: int) -> dict | None:
         """The order's factory lane in a line: stems made, waiting, spend against the cap."""

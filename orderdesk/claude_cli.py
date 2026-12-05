@@ -136,6 +136,10 @@ class Call:
     time_limit_s: float
     session_id: str | None = None       # a new session with this id
     resume: str | None = None           # or carry on this session
+    # The sheet reading only: no CLAUDE.md, hooks, plugins, memory or MCP servers, and the key
+    # alone signs in (--bare); and only these tools exist at all (--tools).
+    bare: bool = False
+    tools: list[str] | None = None
 
 
 def build_args(call: Call, launcher: Launcher) -> list[str]:
@@ -160,6 +164,12 @@ def build_args(call: Call, launcher: Launcher) -> list[str]:
             "--max-turns", str(int(call.max_turns)),
             "--model", call.model,
             "--append-system-prompt-file", launcher.path_arg(call.instructions)]
+    if call.bare:
+        args += ["--bare", "--strict-mcp-config"]
+    if call.tools is not None:
+        if not call.tools or set(call.tools) - BARE_OK:
+            raise CallError("--tools here may only name read tools.")
+        args += ["--tools", ",".join(call.tools)]
     args += ["--resume", call.resume] if call.resume else ["--session-id", call.session_id]
     return args
 

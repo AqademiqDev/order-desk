@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% set nav = 'orders' %}
+{% block title %}Spec sheet #{{ sh.id }}{% endblock %}
+{% block watch %}{{ 1 if sh.status in ('queued', 'reading') else 0 }}{% endblock %}
+{% block body %}
+<h1>Spec sheet #{{ sh.id }}</h1>
+<p class="dim">{{ sh.filename }} &middot; {{ '%.1f' % (sh.size_bytes / 1024) }} KB &middot; SHA-256 <span title="{{ sh.sha256 }}">{{ sh.sha256[:16].replace('T', ' ') }}</span> &middot; dropped by {{ sh.uploaded_by }}, {{ sh.uploaded_at[:16].replace('T', ' ') }} &middot; <strong>{{ sh.status_text }}</strong></p>
+
+{% if sh.status in ('queued', 'reading') %}
+<div class="notice">{{ 'Waiting for its turn with the runner.' if sh.status == 'queued' else 'Claude is reading the sheet.' }} This page reloads by itself when the reading ends.{% if runner.paused %} The runner is paused.{% endif %}</div>
+{% elif sh.status == 'started' %}
+<div class="notice">Started as <a href="/orders/{{ sh.order_id }}">order {{ sh.order_id }}</a> by {{ sh.started_by }}, {{ sh.started_at[:16].replace('T', ' ') }}.</div>
+{% elif sh.status in ('needs_person', 'refused', 'interrupted') %}
+<div class="notice bad"><strong>{{ sh.status_text|capitalize }}.</strong> {{ sh.reason }}</div>
+{% endif %}
+{% if errors %}
+<div class="notice bad"><strong>Not started yet:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+{% endif %}
+{% if result and result.errors %}
+<div class="notice bad"><strong>Not started yet, the order breaks the engine's rules:</strong><ul>{% for e in result.errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+{% if draft and sh.status == 'read' %}
+{% if sh.reason %}<div class="notice warn">{{ sh.reason }}</div>{% endif %}
+{% if draft.flags %}
+<div class="notice warn"><strong>To look at before Start:</strong><ul>{% for f in draft.flags %}<li>{{ f }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+<h2>The sheet's stems</h2>
+<p class="dim">As the sheet lists them, and the card each one goes on. A card holds one length; the stems at that length make its pool.</p>
+<div style="overflow-x:auto">
+<table class="lane">
+  <tr><th>Stem</th><th>Sheet's role</th><th>Engine role</th><th>Length ({{ 'beats' if draft.form.length_unit == 'beats' else 's' }})</th><th>Level (LUFS)</th><th>Sounds</th><th>On the card</th></tr>
+  {% for s in draft.stems %}
+  <tr>
+    <td><strong>{{ s.label }}</strong> {{ s.name }}</td>
+    <td>{{ s.word }}{% if s.word_page %} <span class="dim">p. {{ s.word_page }}</span>{% endif %}</td>
+    <td>{{ s.role or 'none' }}{% if s.how == 'old' or s.how == 'word' %} <span class="dim">(old name)</span>{% elif s.how == 'reading' %} <span class="dim">(the reading's choice)</span>{% endif %}</td>
+    <td>{{ '%g' % s.length if s.length is not none else '' }}{% if s.length_quote %}<div class="src">"{{ s.length_quote }}"{% if s.length_page %} p. {{ s.length_page }}{% endif %}</div>{% endif %}</td>
+    <td>{{ '%g' % s.lufs if s.lufs is not none else '' }}{% if s.lufs_quote %}<div class="src">"{{ s.lufs_quote }}"{% if s.lufs_page %} p. {{ s.lufs_page }}{% endif %}</div>{% endif %}</td>
+    <td>{{ s.instruments }}</td>
+    <td>{{ 'yes' if s.on_card else 'no' }}</td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+
+{% if draft.rules %}
+<h2>The client's rules</h2>
+<ul>{% for r in draft.rules %}<li>{{ r.text }}{% if r.quote %} <span class="src">"{{ r.quote }}"{% if r.page %} p. {{ r.page }}{% endif %}</span>{% endif %}</li>{% endfor %}</ul>
+{% endif %}
+
+<form method="post" action="/sheets/{{ sh.id }}/start">
+{% if draft.questions %}
+<h2>Questions the sheet leaves open</h2>
+<p class="dim">Each needs an answer before Start. A suggested answer counts only when you choose it. If an answer changes a value, change the field below as well.</p>
+{% for q in draft.questions %}
+<div class="card">
+  <p style="margin:0 0 6px"><strong>{{ loop.index }}.</strong> {{ q.question }} <span class="dim">({{ q.about }})</span></p>
+  <label style="display:flex;gap:6px;color:var(--ink);font-size:15px"><input type="radio" name="q{{ loop.index0 }}" value="suggested" {{ 'checked' if form.get('q' ~ loop.index0) == 'suggested' }}> Suggested: {{ q.suggested_answer }}</label>
+  <label style="display:flex;gap:6px;color:var(--ink);font-size:15px;align-items:center"><input type="radio" name="q{{ loop.index0 }}" value="own" {{ 'checked' if form.get('q' ~ loop.index0) == 'own' }}> My answer: <input type="text" name="q{{ loop.index0 }}_own" value="{{ form.get('q' ~ loop.index0 ~ '_own', '') }}" style="flex:1"></label>
+</div>
+{% endfor %}
+{% endif %}
+
+<h2>The order</h2>
+<p class="dim">Filled from the sheet. Under each value: the sheet's words and page, or why it is not from the sheet. Change anything here before Start.</p>
+{% include "_order_fields.html" %}
+{% if check %}
+<div class="notice {{ 'bad' if check.errors else ('warn' if check.warnings else '') }}">
+  <strong>The engine's rules, on the values above:</strong>
+  {% if not check.errors and not check.warnings %} nothing to note.{% endif %}
+  {% if check.errors %}<ul>{% for e in check.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+  {% if check.warnings %}<ul>{% for w in check.warnings %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}
+</div>
+{% endif %}
+<p><button type="submit">Start</button> <span class="dim">Makes the order. The Gemini lane and the factory lane start from the order page, as today.</span></p>
+</form>
+{% endif %}
+
+{% if sh.status in read_again %}
+<form method="post" action="/sheets/{{ sh.id }}/again" style="margin-top:12px">
+  <button type="submit" class="quiet">Read again</button> <span class="dim">A new call, capped at USD {{ '%.2f' % sheet_cap }}.</span>
+</form>
+{% endif %}
+
+{% if calls %}
+<h2>Calls</h2>
+<div style="overflow-x:auto">
+<table class="lane">
+  <tr><th>Started</th><th>By</th><th>Session</th><th>Cap (USD)</th><th>Cost (USD)</th><th>Turns</th><th>Outcome</th></tr>
+  {% for c in calls %}
+  <tr><td>{{ c.started_at[:16].replace('T', ' ') }}</td><td>{{ c.started_by }}</td><td><span title="{{ c.session_id }}">{{ c.session_id[:8] }}</span></td><td>{{ '%.2f' % c.cap_usd }}</td><td>{{ '%.4f' % c.cost_usd if c.cost_usd is not none else 'not known' }}</td><td>{{ c.num_turns if c.num_turns is not none else '' }}</td><td>{{ c.outcome }}{% if c.denials %} <span class="dim">({{ c.denials|length }} refused)</span>{% endif %}</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% for c in calls %}{% if loop.last %}<p class="dim" style="font-size:13px">Model {{ c.model }}{% if c.claude_version %}, Claude Code {{ c.claude_version }}{% endif %}. The cost is the call's own estimate (total_cost_usd), not the bill.</p>{% endif %}{% endfor %}
+{% endif %}
+{% endblock %}

@@ -19,8 +19,9 @@ Still to come:
 - the producer puts LISTENING_TICKETS.md in force in the factory;
 - step 2's last check: one catalogue order in one sitting on the producer's laptop, with a
   real workshop session, the splitter on port 8000 and the engine build beside Order Desk;
-- step 3, the runner (`../step-3-plan.md`). Stop 1, the runner core, is built and tested
-  against a fake `claude` only; no real Claude call has been made. Stops 2 to 4 are to come.
+- step 3, the runner (`../step-3-plan.md`). Stop 1 (the runner core) and stop 2 (reading a
+  spec sheet) are built and tested against a fake `claude` only; no real Claude call has been
+  made yet. Stop 2's real call on the hotel lobby brief, and stops 3 and 4, are to come.
 
 ## Run it
 
@@ -177,6 +178,37 @@ The API key file sits outside the repo; the key goes only into the call's enviro
 `WSLENV` into WSL) and is scrubbed from any output kept. Costs shown are Claude Code's
 estimates, not the bill.
 
+### Reading a spec sheet (step 3, stop 2)
+
+On New order, drop the client's spec sheet (PDF, Word `.docx` or text). Order Desk keeps it
+under `data/sheets/<n>/` as `sheet.pdf`, `sheet.docx` or `sheet.txt` with its SHA-256 (the
+uploaded name, often the client's, stays in the database), and the runner reads it with one
+call:
+
+- in that folder, with `--bare` (no `CLAUDE.md`, hooks, plugins, memory or MCP servers; the
+  key alone signs in) and `--tools Read`, in `dontAsk` mode: reading is all it can do;
+- capped at USD 1 (`runner_caps_usd.sheet`), counted against the day's cap and, once
+  started, the order's;
+- answering in a fixed shape: each value with the sheet's own words and page, the sheet's
+  stems as it lists them, the client's rules, and every open question with a suggested answer.
+
+A Word sheet's text is read here with the standard library, and the call reads that text; for
+a Word or text sheet, Order Desk also checks each quote is in it. The summary page maps the
+sheet's stems onto the engine's cards: old role names as decided (pad, foundation, texture,
+movement, accent), one card per role, one length per card (the length most of a role's stems
+share; the rest are flagged), "matches a factory stem" ticked, because the factory makes a
+catalogue order's stems. Every value with no quote behind it is flagged, and the engine's rules
+run on the values as they stand. The person edits, answers each question (a suggested answer
+counts only when chosen) and presses Start, which makes the order. Nothing starts before that.
+The order shows the sheet's SHA-256, the call's session and model, and the reading's cost.
+
+`tools/compare_sheet.py` sets a sheet's reading beside a factory project's approved specs
+(key, tempo, high-pass, channels, and each stem's role, length and level) and lists every
+difference as it is.
+
+With the factory's sessions in WSL, a sheet is read through WSL too, unless
+`runner_sheet_claude` names a `claude` on Windows.
+
 ## Test it
 
 ```powershell
@@ -200,6 +232,7 @@ estimates, not the bill.
 | `static/od.js` | The page side: the theme, the sliding tab capsule, Keep/Toss/Change as one control, the bar that holds Submit with how many choices are made, and the players. A player draws the file's own waveform, marks the joins, seeks by click, drag or arrow keys, and plays one sound at a time. The plain audio element stays underneath, so a page still works without it. |
 | `static/fonts/`, `static/r13-mark.svg` | IBM Plex Sans, IBM Plex Mono and Newsreader, from r13labs.com, under the SIL Open Font License (the licences are in the folder), and the R13 Labs logo. All served from here: no page loads anything from outside. |
 | `orderdesk/runner.py`, `claude_cli.py`, `runner_instructions/`, `tools/fake_claude.py` | The runner (step 3): the factory lane's stages and calls, the checks before and after each call, caps, the pause switch and keep-awake (`runner.py`); building and running one `claude -p` call (`claude_cli.py`); each stage's instructions; and a fake `claude` for the tests. |
+| `orderdesk/sheets.py`, `tools/compare_sheet.py` | Reading a spec sheet (step 3, stop 2): the upload, the call's answer shape, the mapping onto role cards with each value's source, the questions, Start; and the comparison with a factory project's approved specs. |
 | `tests/` | The pytest suite, including `test_rules.py`, which checks the code never deletes files, keeps the ledger append-only, makes no network calls outside the Gemini lane, never asks Claude Code to skip its permission checks, and only reads the workshop. |
 
 ## Rules the app keeps

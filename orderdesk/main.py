@@ -24,6 +24,7 @@ from . import catalogue as cat
 from . import checks as ck
 from . import packaging as pk
 from . import runner as rn
+from . import sheets as sh
 from . import sources as src
 from .sourcing import library_index
 from . import changes, guide, intake, ledger, prompts
@@ -136,7 +137,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         if redirect:
             return redirect
         return page(request, "order_new.html", form={}, result=None,
-                    defaults=intake.DEFAULT_TARGET_LUFS)
+                    defaults=intake.DEFAULT_TARGET_LUFS, **_sheet_ctx(desk))
 
     @app.post("/orders/new", response_class=HTMLResponse)
     async def create_order(request: Request):
@@ -144,46 +145,75 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         if redirect:
             return redirect
         form = dict(await request.form())
-        cards = []
-        for role in intake.ROLES:
-            if role in intake.REQUIRED_ROLES or form.get(f"{role}_on"):
-                cards.append(intake.CardIn(
-                    role=role,
-                    length_value=_num(form.get(f"{role}_length"), 0.0),
-                    pool_size=int(_num(form.get(f"{role}_pool"), 0)),
-                    target_lufs=_num(form.get(f"{role}_lufs"), None),
-                    instruments=form.get(f"{role}_instruments", ""),
-                    notes=form.get(f"{role}_notes", ""),
-                    matches_factory=bool(form.get(f"{role}_factory")),
-                ))
-        order = intake.OrderIn(
-            zone=form.get("zone", ""),
-            length_unit=form.get("length_unit", "s"),
-            tempo_bpm=_num(form.get("tempo_bpm"), None),
-            target=form.get("target", "venue"),
-            generative_on=bool(form.get("generative_on")),
-            cards=cards,
-            vibe=form.get("vibe", ""),
-            musical_key=form.get("musical_key", ""),
-            client_name=form.get("client_name", ""),
-            venue_name=form.get("venue_name", ""),
-            notes=form.get("notes", ""),
-            channels=int(_num(form.get("channels"), 1)),
-            highpass_hz=(None if not form.get("highpass_on")
-                         else _num(form.get("highpass_hz"), intake.HOUSE_HIGHPASS_HZ)),
-            highpass_slope_db_oct=int(_num(form.get("highpass_slope"), 12)),
-            pocket=({"freq_hz": _num(form.get("pocket_hz"), 2500.0),
-                     "gain_db": _num(form.get("pocket_db"), -3.0),
-                     "q": _num(form.get("pocket_q"), 0.7)} if form.get("pocket_on") else None),
-            factory_project=form.get("factory_project", ""),
-            factory_zone=form.get("factory_zone", ""),
-            factory_lengths=_numbers(form.get("factory_lengths", "")),
-        )
+        order = _order_from_form(form)
         oid, result = desk.create_order(p, order)
         if oid is None:
             return page(request, "order_new.html", form=form, result=result,
-                        defaults=intake.DEFAULT_TARGET_LUFS)
+                        defaults=intake.DEFAULT_TARGET_LUFS, **_sheet_ctx(desk))
         return RedirectResponse(f"/orders/{oid}", 303)
+
+    # ----- spec sheets (step 3, stop 2) -----
+
+    @app.post("/sheets", response_class=HTMLResponse)
+    async def sheet_upload(request: Request):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        form = await request.form()
+        up = form.get("sheet")
+        try:
+            if up is None or not hasattr(up, "read"):
+                raise sh.SheetError("Choose the sheet's file first.")
+            data = await up.read()
+            sid = desk.runner.sheets.add(p, up.filename or "", data)
+        except sh.SheetError as e:
+            return page(request, "order_new.html", form={}, result=None,
+                        defaults=intake.DEFAULT_TARGET_LUFS, sheet_error=str(e),
+                        **_sheet_ctx(desk))
+        return RedirectResponse(f"/sheets/{sid}", 303)
+
+    def sheet_page(request: Request, sid: int, form: dict | None = None, errors=None,
+                   result=None) -> HTMLResponse:
+        reader = desk.runner.sheets
+        s = reader.get(sid)
+        draft = reader.draft(s) if s["status"] == "read" else None
+        prov = draft.prov if draft else {}
+        if form is None:
+            form = dict(draft.form) if draft else {}
+        check = intake.check(_order_from_form(form)) if draft else None
+        return page(request, "sheet.html", sh=s, calls=reader.calls(sid), draft=draft,
+                    prov=prov, form=form, check=check, errors=errors or [], result=result,
+                    defaults=intake.DEFAULT_TARGET_LUFS, read_again=sh.READ_AGAIN,
+                    **_sheet_ctx(desk))
+
+    @app.get("/sheets/{sid}", response_class=HTMLResponse)
+    def sheet_view(request: Request, sid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        return sheet_page(request, sid)
+
+    @app.post("/sheets/{sid}/start", response_class=HTMLResponse)
+    async def sheet_start(request: Request, sid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        form = dict(await request.form())
+        oid, result, errors = desk.runner.sheets.start(p, sid, _order_from_form(form), form)
+        if oid is None:
+            return sheet_page(request, sid, form=form, errors=errors, result=result)
+        return RedirectResponse(f"/orders/{oid}", 303)
+
+    @app.post("/sheets/{sid}/again")
+    def sheet_again(request: Request, sid: int):
+        p, redirect = need_person(request)
+        if redirect:
+            return redirect
+        try:
+            desk.runner.sheets.read_again(p, sid)
+        except sh.SheetError as e:
+            return sheet_page(request, sid, errors=[str(e)])
+        return RedirectResponse(f"/sheets/{sid}", 303)
 
     @app.get("/orders/{oid}", response_class=HTMLResponse)
     def order_detail(request: Request, oid: int, note: str = ""):
@@ -219,7 +249,8 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
                     steps=steps, next_step=next_step,
                     tickets=desk.open_tickets(oid), takes=takes, batches=batches,
                     accepted=accepted, spent=desk.spent_order(oid), mono_mb=mono,
-                    stereo_mb=stereo, events=events, note=note, **_lane(desk, oid))
+                    stereo_mb=stereo, events=events, note=note,
+                    sheet=desk.runner.sheets.for_order(oid), **_lane(desk, oid))
 
     # ----- Gemini -----
 
@@ -848,6 +879,46 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
     return app
 
 
+def _order_from_form(form: dict) -> intake.OrderIn:
+    """An order from the form fields the short form and a sheet's summary share."""
+    cards = []
+    for role in intake.ROLES:
+        if role in intake.REQUIRED_ROLES or form.get(f"{role}_on"):
+            cards.append(intake.CardIn(
+                role=role,
+                length_value=_num(form.get(f"{role}_length"), 0.0),
+                pool_size=int(_num(form.get(f"{role}_pool"), 0)),
+                target_lufs=_num(form.get(f"{role}_lufs"), None),
+                instruments=form.get(f"{role}_instruments", ""),
+                notes=form.get(f"{role}_notes", ""),
+                matches_factory=bool(form.get(f"{role}_factory")),
+            ))
+    order = intake.OrderIn(
+        zone=form.get("zone", ""),
+        length_unit=form.get("length_unit", "s"),
+        tempo_bpm=_num(form.get("tempo_bpm"), None),
+        target=form.get("target", "venue"),
+        generative_on=bool(form.get("generative_on")),
+        cards=cards,
+        vibe=form.get("vibe", ""),
+        musical_key=form.get("musical_key", ""),
+        client_name=form.get("client_name", ""),
+        venue_name=form.get("venue_name", ""),
+        notes=form.get("notes", ""),
+        channels=int(_num(form.get("channels"), 1)),
+        highpass_hz=(None if not form.get("highpass_on")
+                     else _num(form.get("highpass_hz"), intake.HOUSE_HIGHPASS_HZ)),
+        highpass_slope_db_oct=int(_num(form.get("highpass_slope"), 12)),
+        pocket=({"freq_hz": _num(form.get("pocket_hz"), 2500.0),
+                 "gain_db": _num(form.get("pocket_db"), -3.0),
+                 "q": _num(form.get("pocket_q"), 0.7)} if form.get("pocket_on") else None),
+        factory_project=form.get("factory_project", ""),
+        factory_zone=form.get("factory_zone", ""),
+        factory_lengths=_numbers(form.get("factory_lengths", "")),
+    )
+    return order
+
+
 def _numbers(text: str) -> list[float]:
     """'29, 23 19' -> [29.0, 23.0, 19.0]; anything that isn't a number is skipped."""
     out = []
@@ -882,6 +953,11 @@ def _runner_state(desk: Desk) -> dict:
     return {"on": r.on, "paused": r.paused(), "spent_today": r.spent_today(),
             "cap_day": desk.s.runner_cap_day_usd, "running": r.running_stage,
             "model": desk.s.runner_model}
+
+
+def _sheet_ctx(desk: Desk) -> dict:
+    return {"runner": _runner_state(desk), "sheets": desk.runner.sheets.recent(),
+            "sheet_cap": desk.runner.cap("sheet")}
 
 
 def _lane(desk: Desk, oid: int) -> dict:

@@ -76,6 +76,9 @@ class Settings:
     runner_workshop_wsl: str = ""        # the workshop inside WSL: /home/<user>/stem-factory-dev
     runner_production_dir: str = ""      # production, refused (a WSL path in "wsl" mode)
     runner_claude: list[str] = field(default_factory=lambda: ["claude"])
+    # The command that reads spec sheets here, when it is not runner_claude (for example
+    # claude on Windows while the factory's sessions run in WSL). Empty: runner_claude.
+    runner_sheet_claude: list[str] = field(default_factory=list)
     runner_key_file: Path | None = None  # outside the repo; the key goes only into the call
     runner_model: str = ""               # one model, pinned by its full name (decision 7)
     runner_caps_usd: dict = field(default_factory=dict)          # per call, by stage kind
@@ -190,6 +193,8 @@ def from_dict(raw: dict, data_dir: Path, base: Path | None = None) -> Settings:
         runner_workshop_wsl=str(raw.get("runner_workshop_wsl", "")).rstrip("/"),
         runner_production_dir=str(raw.get("runner_production_dir", "")).rstrip("/\\"),
         runner_claude=_command(raw.get("runner_claude", ["claude"])),
+        runner_sheet_claude=(_command(raw["runner_sheet_claude"])
+                             if raw.get("runner_sheet_claude") else []),
         runner_key_file=path_or_none("runner_key_file"),
         runner_model=str(raw.get("runner_model", "")),
         runner_caps_usd={k: float(v) for k, v in raw.get("runner_caps_usd", {}).items()},

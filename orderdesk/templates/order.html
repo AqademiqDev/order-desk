@@ -4,6 +4,7 @@
 {% block watch %}1{% endblock %}
 {% block body %}
 <div class="kicker"><a href="/orders">Orders</a> · Order {{ o.id }} · created {{ o.created_at[:16].replace('T',' ') }} by {{ o.created_by }}</div>
+{% if sheet %}<p class="dim" style="font-size:13px;margin:2px 0 0">From <a href="/sheets/{{ sheet.id }}">spec sheet #{{ sheet.id }}</a> · SHA-256 <span title="{{ sheet.sha256 }}">{{ sheet.sha256[:16] }}</span>{% if sheet.last_call %} · read in session <span title="{{ sheet.last_call.session_id }}">{{ sheet.last_call.session_id[:8] }}</span> by {{ sheet.last_call.model }}{% endif %} · reading cost USD {{ '%.2f' % sheet.cost }}</p>{% endif %}
 <div class="page-head">
   <h1>{{ o.zone }}</h1>
   <span class="actions"><a class="button quiet" href="/orders/{{ o.id }}/sources">Recorded sounds</a>

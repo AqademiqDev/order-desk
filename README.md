@@ -1,17 +1,25 @@
 # Order Desk
 
 One desk for every stem we make (R13 Labs). A small web app that runs on a laptop and opens
-in the browser. The plan is in `../R13 Order Desk Briefing v0.5.pdf`; step 1's build plan is
-`../step-1-plan.md`.
+in the browser. The plan is in `../R13 Order Desk Briefing v0.5.pdf`; the build plans are
+`../step-1-plan.md` and `../step-2-plan.md`.
 
-**Status, 3 Dec 2026:** step 1 is done (a real Lyria run on 2 Dec gave five accepted loops).
-Step 2 is under way (plan: `../step-2-plan.md`). Its stop 1 brings step 1 into line with the
-house format and the handover:
-- mono loops unless the order says stereo, the order's high-pass (90 Hz, 12 dB/oct by default)
-  and an optional speech pocket, all run round the loop;
-- Keep, Toss and Change on every listening question, with the A and B listen;
-- our Prism Stem Splitter over HTTP (`splitter = "http"`), with crash recovery and a disk guard;
-- unused files move to `_to_delete`.
+**Status, 5 Dec 2026:** step 1 is done (a real Lyria run on 2 Dec gave five accepted loops).
+Step 2's five stops are built and committed:
+1. the house format (mono unless the order says stereo, the order's high-pass and an optional
+   speech pocket, all run round the loop), Keep, Toss and Change with the A and B listen, our
+   Prism Stem Splitter over HTTP (`splitter = "http"`), and `_to_delete`;
+2. listening tickets with the factory, now in the producer's format (`../LISTENING_TICKETS.md`);
+   an answer given without playing anything is flagged;
+3. recorded sounds, trial bundles in the factory's format, and the catalogue;
+4. engine checks and check mixes;
+5. the package.
+
+Still to come:
+- the producer puts LISTENING_TICKETS.md in force in the factory;
+- step 2's last check: one catalogue order in one sitting on the producer's laptop, with a
+  real workshop session, the splitter on port 8000 and the engine build beside Order Desk;
+- step 3, the runner (not planned yet).
 
 ## Run it
 

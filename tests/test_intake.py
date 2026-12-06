@@ -111,6 +111,12 @@ def test_a_factory_matched_length_may_pass_30_s_with_a_warning():
     # And there is still a ceiling a take can loop.
     e = errors(cards=[CardIn("bed", 181, 3, matches_factory=True), CardIn("sub", 23, 2)])
     assert any("180 s at most" in x for x in e)
+    # Unless generated audio is off: then no Lyria take is ever made for it.
+    r = intake.check(lobby_order(generative_on=False,
+                                 cards=[CardIn("bed", 181, 3, matches_factory=True),
+                                        CardIn("sub", 23, 2)]))
+    assert r.ok, r.errors
+    assert any("only because generated audio is off" in w for w in r.warnings)
 
 
 def test_factory_lengths_in_the_zone_are_respected():

@@ -649,8 +649,12 @@ class Runner:
         base = ["Read", "Glob", "Grep", "Bash(cat .factory-mode)", "Bash(git status *)",
                 "Bash(git status)", "Bash(git log *)", "Bash(git diff *)"]
         if kind == "draft_specs":
+            # It commits its drafts by path and adds its line to docs/STATUS.md, as the
+            # factory's workflow asks (decided 6 Dec 2026, after step c).
             return base + [f"Write(./drafts/{project}/**)", f"Edit(./drafts/{project}/**)",
-                           f"Bash({py} -m core.qc.spec check *)"]
+                           f"Bash({py} -m core.qc.spec check *)",
+                           "Edit(./docs/STATUS.md)", f"Bash(git add drafts/{project}/*)",
+                           "Bash(git add docs/STATUS.md)", "Bash(git commit *)"]
         if kind == "make_stem":
             return base + [f"Write(./generators/{project}/**)",
                            f"Edit(./generators/{project}/**)",
@@ -756,7 +760,10 @@ class Runner:
                 # The start message does not list CLAUDE.md files; the session record does.
                 files = cc.claude_md_loaded(launcher, session)
                 o.init["claude_md_files"] = files
-                wrong += cc.check_claude_md(files, launcher.where())
+                # A call cut off may have left no record yet; it waits for a person as
+                # "interrupted" all the same. A record that is there is always checked.
+                if files is not None or o.outcome not in ("interrupted", "time_limit"):
+                    wrong += cc.check_claude_md(files, launcher.where())
             if wrong:
                 # Its result is kept but not acted on: nothing it reports moves the order on.
                 status = "needs_person"

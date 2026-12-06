@@ -178,11 +178,17 @@ def check(order: OrderIn) -> IntakeResult:
                 continue
             samples = int(round(c.length_value * beat_samples(order.tempo_bpm or 0)))
         if samples > MAX_LOOP_S * SAMPLE_RATE:
-            if c.matches_factory and samples <= MAX_FACTORY_MATCH_S * SAMPLE_RATE:
+            if c.matches_factory and (samples <= MAX_FACTORY_MATCH_S * SAMPLE_RATE
+                                      or not order.generative_on):
+                # Over 180 s only when generated audio is off: no Lyria take is ever made
+                # for it, the Gemini lane being closed (decided 6 Dec 2026, after step c).
                 r.warnings.append(
                     f"{role}: {samples / SAMPLE_RATE:.2f} s is longer than the engine's "
                     f"{MAX_LOOP_S} s rule. Allowed because it matches the factory stem's "
                     "length; the engine brings such a layer in after 8 s with a slower fade."
+                    + ("" if samples <= MAX_FACTORY_MATCH_S * SAMPLE_RATE else
+                       f" Longer than a Lyria take can loop ({MAX_FACTORY_MATCH_S} s), which "
+                       "is allowed only because generated audio is off.")
                 )
             elif c.matches_factory:
                 r.errors.append(

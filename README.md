@@ -152,7 +152,8 @@ settings are in `settings.example.toml`.
 A factory lane goes stage by stage. The producer's steps are clicks; the runner's are calls:
 
 1. **Brief in place** (the producer): the brief goes into `projects/<project>/brief/`.
-2. **Draft specs** (the runner): workflow G steps 2 and 3, drafts only.
+2. **Draft specs** (the runner): workflow G steps 2 and 3, drafts only. It commits its drafts
+   and its line in `docs/STATUS.md` by path; it never touches `projects/` or deletes a file.
 3. **Specs in place** (the producer): he moves the drafts into `projects/`, commits, ticks
    the stems and clicks "Make overnight".
 4. **Make stem** (the runner, one stem at a time): workflow C, then an Order picks ticket.

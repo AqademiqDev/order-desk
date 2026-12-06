@@ -278,9 +278,11 @@ def test_a_crash_mid_stage_leaves_it_interrupted_and_nothing_reruns(factory):
     assert desk.runner.calls(st["id"])[-1]["started_by"] == "Ridhwan"
 
 
-def test_order_desk_stopping_mid_call_leaves_it_interrupted(factory):
+@pytest.mark.parametrize("extra", [{}, {"no_record": True}])
+def test_order_desk_stopping_mid_call_leaves_it_interrupted(factory, extra):
+    # Cut off before its session record is there, it is still "interrupted", not "not trusted".
     f = factory
-    plan(f, make_stem={"sleep": 60})
+    plan(f, make_stem={"sleep": 60, **extra})
     desk = desk_for(f)
     oid = to_make(desk, f, stems=["bed-a"])
     sid = stage_of(desk, oid, "make_stem", "bed-a")["id"]
@@ -385,6 +387,15 @@ def test_drafting_specs_needs_make_mode_too(factory):
     st = stage_of(desk, oid, "draft_specs")
     assert st["status"] == "refused" and "needs 'make'" in st["reason"], st["reason"]
     assert calls_log(f) == []
+
+
+def test_drafting_may_commit_its_drafts_and_its_status_line():
+    allowed = rn.Runner.allow_list(None, "draft_specs", "lobby")
+    for a in ("Write(./drafts/lobby/**)", "Edit(./docs/STATUS.md)", "Bash(git add drafts/lobby/*)",
+              "Bash(git add docs/STATUS.md)", "Bash(git commit *)"):
+        assert a in allowed, a
+    assert not [a for a in allowed if "projects" in a or a.startswith("Bash(git rm")]
+    assert not cc.check_allow_list(allowed)
 
 
 def test_drafting_needs_an_empty_drafts_folder(factory):

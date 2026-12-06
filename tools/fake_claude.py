@@ -248,6 +248,19 @@ def main(argv: list[str]) -> int:
                           "startup_failure_reason": "sandbox_required_unavailable"}))
         print("Error: sandbox required but unavailable", file=sys.stderr)
         return 1
+    if not entry.get("no_init") and kind != "read_sheet" and os.environ.get("CLAUDE_CONFIG_DIR") \
+            and not entry.get("no_record"):
+        where = str(Path.cwd().resolve())
+        files = [] if entry.get("no_own_claude_md") or not Path("CLAUDE.md").is_file() \
+            else [str(Path(where) / "CLAUDE.md")]
+        rec = (Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects"
+               / re.sub(r"[^A-Za-z0-9]", "-", where) / f"{sid}.jsonl")
+        rec.parent.mkdir(parents=True, exist_ok=True)
+        with open(rec, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "attachment", "attachment": {
+                "type": "instructions", "files": [{"path": p} for p in
+                                                  files + entry.get("claude_md", [])]}},
+                separators=(",", ":")) + "\n")
     if not entry.get("no_init"):
         tools = ["Read", "StructuredOutput"] if kind == "read_sheet" else \
             ["Bash", "Edit", "Glob", "Grep", "Read", "Write", "StructuredOutput"]
@@ -261,19 +274,6 @@ def main(argv: list[str]) -> int:
                           "skills": entry.get("skills", []),
                           "memory_paths": entry.get("memory_paths"),
                           "claude_code_version": "2.0.0"}), flush=True)
-        if kind != "read_sheet" and os.environ.get("CLAUDE_CONFIG_DIR") \
-                and not entry.get("no_record"):
-            where = str(Path.cwd().resolve())
-            files = [] if entry.get("no_own_claude_md") or not Path("CLAUDE.md").is_file() \
-                else [str(Path(where) / "CLAUDE.md")]
-            rec = (Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects"
-                   / re.sub(r"[^A-Za-z0-9]", "-", where) / f"{sid}.jsonl")
-            rec.parent.mkdir(parents=True, exist_ok=True)
-            with open(rec, "a", encoding="utf-8") as f:
-                f.write(json.dumps({"type": "attachment", "attachment": {
-                    "type": "instructions", "files": [{"path": p} for p in
-                                                      files + entry.get("claude_md", [])]}},
-                    separators=(",", ":")) + "\n")
     if entry.get("sleep"):
         time.sleep(float(entry["sleep"]))
 

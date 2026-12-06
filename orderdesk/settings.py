@@ -79,9 +79,6 @@ class Settings:
     # The command that reads spec sheets here, when it is not runner_claude (for example
     # claude on Windows while the factory's sessions run in WSL). Empty: runner_claude.
     runner_sheet_claude: list[str] = field(default_factory=list)
-    # Outside the repo; the key goes only into the workshop's calls. The sheet reading takes
-    # no key: it uses this machine's Claude Code sign-in.
-    runner_key_file: Path | None = None
     runner_model: str = ""               # one model, pinned by its full name (decision 7)
     runner_caps_usd: dict = field(default_factory=dict)          # per call, by stage kind
     runner_cap_order_usd: float = 30.0
@@ -149,6 +146,10 @@ def from_dict(raw: dict, data_dir: Path, base: Path | None = None) -> Settings:
         raise SystemExit("factory_desk_dir is retired: Order Desk now reads the producer's "
                          "listening tickets. Set listening_tickets_dir and "
                          "listening_answers_dir instead (see settings.example.toml).")
+    if raw.get("runner_key_file"):
+        raise SystemExit("runner_key_file is retired: no runner call uses an API key. Every "
+                         "call signs in with its claude's own Claude Code sign-in. Remove "
+                         "runner_key_file from the settings.")
     people = [Person(p["name"], p.get("role", "operator")) for p in raw.get("people", [])]
     s = Settings(
         data_dir=Path(data_dir),
@@ -197,7 +198,6 @@ def from_dict(raw: dict, data_dir: Path, base: Path | None = None) -> Settings:
         runner_claude=_command(raw.get("runner_claude", ["claude"])),
         runner_sheet_claude=(_command(raw["runner_sheet_claude"])
                              if raw.get("runner_sheet_claude") else []),
-        runner_key_file=path_or_none("runner_key_file"),
         runner_model=str(raw.get("runner_model", "")),
         runner_caps_usd={k: float(v) for k, v in raw.get("runner_caps_usd", {}).items()},
         runner_cap_order_usd=float(raw.get("runner_cap_order_usd", 30.0)),

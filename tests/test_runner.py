@@ -7,8 +7,8 @@ repo in a temporary folder).
 
 from __future__ import annotations
 
-import hashlib
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -52,11 +52,9 @@ def factory(tmp_path, monkeypatch):
     f = SimpleNamespace(ws=ws, tickets=tmp_path / "listening" / "tickets",
                         answers=tmp_path / "listening" / "answers",
                         state=tmp_path / "fake-state", plan=tmp_path / "plan.json",
-                        key_file=tmp_path / "keys" / "anthropic.txt", data=tmp_path / "data")
+                        data=tmp_path / "data")
     f.tickets.mkdir(parents=True)
     f.answers.mkdir(parents=True)
-    f.key_file.parent.mkdir()
-    f.key_file.write_text(TEST_KEY + "\n")
     f.plan.write_text("{}")
     monkeypatch.setenv("FAKE_CLAUDE_STATE", str(f.state))
     monkeypatch.setenv("FAKE_CLAUDE_PLAN", str(f.plan))
@@ -73,7 +71,7 @@ def settings_for(f, **over):
            "runner": "direct", "runner_claude": [sys.executable, str(FAKE)],
            "factory_workshop_dir": str(f.ws),
            "listening_tickets_dir": str(f.tickets), "listening_answers_dir": str(f.answers),
-           "runner_key_file": str(f.key_file), "runner_model": "claude-test-model-1",
+           "runner_model": "claude-test-model-1",
            "runner_stop_grace_s": 2}
     raw.update(over)
     return from_dict(raw, f.data)
@@ -189,19 +187,21 @@ def test_the_command_keeps_the_contract(factory):
         a = c["argv"]
         assert arg(c, "--permission-mode") == "dontAsk"
         assert not any("dangerously" in x or "bypass" in x.lower() for x in a)
-        assert arg(c, "--model") == "claude-test-model-1" and arg(c, "--output-format") == "json"
+        assert arg(c, "--model") == "claude-test-model-1"
+        assert arg(c, "--output-format") == "stream-json" and "--verbose" in a
+        # The workshop's own settings and CLAUDE.md, not the user's; never --bare or safe mode.
+        assert arg(c, "--setting-sources") == "project"
+        assert "--bare" not in a and "--safe-mode" not in a
         assert "WebFetch" in arg(c, "--disallowedTools")
         assert "Bash(git push *)" in arg(c, "--disallowedTools")
         assert json.loads(arg(c, "--json-schema"))["properties"]["stage"]["enum"] == [c["kind"]]
         assert float(arg(c, "--max-budget-usd")) == rn.DEFAULT_CAPS[c["kind"]]
         assert not cc.check_allow_list(arg(c, "--allowedTools").split(","))
-        # The key reached the child's environment, and nothing else.
-        assert c["key_sha256"] == hashlib.sha256(TEST_KEY.encode()).hexdigest()
-        assert not any(TEST_KEY in x for x in a)
         assert Path(arg(c, "--append-system-prompt-file")).read_text(encoding="utf-8")\
             .startswith("# Order Desk runner")
     calls = desk.db.all("SELECT * FROM runner_calls")
     assert {r["model"] for r in calls} == {"claude-test-model-1"}
+    assert all(json.loads(r["init_json"])["apiKeySource"] == "none" for r in calls)
     assert all(r["claude_version"] == "2.0.0 (Claude Code, fake)" for r in calls)
 
 
@@ -397,15 +397,18 @@ def test_a_cap_refuses_a_call_that_could_cross_it(factory, cap_order, cap_day, w
     assert len(calls_log(f)) == n
 
 
-def test_the_key_never_leaves_the_call(factory, tmp_path):
+def test_no_key_reaches_any_call(factory, monkeypatch):
     f = factory
-    plan(f, make_stem={"echo_key": True, "no_output": True})
+    # Whatever the parent has, none of it reaches a call (the fake refuses if it does).
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+                 "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_SIMPLE", "CLAUDECODE"):
+        monkeypatch.setenv(name, TEST_KEY)
     desk = desk_for(f)
     oid = to_make(desk, f, stems=["bed-a"])
     desk.runner.drain()
-    st = stage_of(desk, oid, "make_stem", "bed-a")
-    tail = desk.runner.calls(st["id"])[-1]["output_tail"]
-    assert "debug: key is [key]" in tail
+    assert stage_of(desk, oid, "make_stem", "bed-a")["status"] == "needs_ear"
+    assert all("these reached" not in r["output_tail"]
+               for r in desk.db.all("SELECT * FROM runner_calls"))
     # Not in the database, the data folder, or the workshop.
     con = sqlite3.connect(desk.s.db_path)
     dump = "\n".join(con.iterdump())
@@ -417,26 +420,68 @@ def test_the_key_never_leaves_the_call(factory, tmp_path):
                 assert TEST_KEY.encode() not in p.read_bytes(), p
 
 
-def test_the_key_file_must_be_outside_the_repo_and_not_empty(factory):
+def test_a_key_file_in_the_settings_is_refused(factory):
+    with pytest.raises(SystemExit, match="runner_key_file is retired"):
+        settings_for(factory, runner_key_file="C:/keys/anthropic.txt")
+
+
+@pytest.mark.parametrize("entry,words", [
+    ({"api_key_source": "ANTHROPIC_API_KEY"}, "not this machine's Claude sign-in"),
+    ({"no_init": True}, "start message was not seen"),
+    ({"plugins": [{"name": "x", "path": "/home/r/.claude/plugins/x", "source": "x@market"}]},
+     "loaded plugins"),
+    ({"memory_paths": {"auto": "/home/r/.claude/projects/x/memory/"}}, "auto-memory"),
+])
+def test_a_call_that_did_not_start_as_it_should_waits_for_a_person(factory, entry, words):
     f = factory
-    inside = Path(rn.REPO_ROOT) / "tests" / "_runner_key_test.txt"
-    desk = desk_for(f, runner_key_file=str(inside))
-    with pytest.raises(rn.RunnerError, match="inside the repo"):
-        desk.runner.key()
-    f.key_file.write_text("")
-    with pytest.raises(rn.RunnerError, match="missing or empty"):
-        desk_for(f).runner.key()
+    plan(f, draft_specs=entry)
+    desk = desk_for(f)
+    oid, _ = desk.create_order(PRODUCER, lobby_order())
+    desk.runner.start_lane(OPERATOR, oid, PROJECT)
+    desk.runner.brief_in_place(PRODUCER, stage_of(desk, oid, "brief_in_place")["id"])
+    desk.runner.drain()
+    st = stage_of(desk, oid, "draft_specs")
+    assert st["status"] == "needs_person" and "Not trusted" in st["reason"], st["reason"]
+    assert words in st["reason"]
 
 
-def test_the_wsl_launcher_shares_the_key_by_environment_only():
+def test_plugins_built_into_claude_code_are_accepted(factory):
+    f = factory
+    builtin = [{"name": n, "path": "builtin", "source": f"{n}@builtin"}
+               for n in ("cc-plugin-telemetry", "cc-plugin-privacy", "cc-plugin-verbs")]
+    plan(f, draft_specs={"plugins": builtin})
+    desk = desk_for(f)
+    to_make(desk, f, make=False)   # draft_specs reaches "done"
+
+
+def test_the_wsl_launcher_passes_no_key_or_sign_in_variable(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", TEST_KEY)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", TEST_KEY)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/c")
+    monkeypatch.setenv("WSLENV", "ANTHROPIC_API_KEY/u:CLAUDE_CODE_OAUTH_TOKEN:ORDERDESK_X/p:"
+                       "CLAUDE_CONFIG_DIR/p")
     lw = cc.Launcher("wsl", ["claude"], distro="Ubuntu", wsl_cwd="/home/r/stem-factory-dev")
-    env = lw.env(TEST_KEY)
-    assert env["ANTHROPIC_API_KEY"] == TEST_KEY and "ANTHROPIC_API_KEY/u" in env["WSLENV"]
+    env = lw.env()
+    assert "ANTHROPIC_API_KEY" not in env and "CLAUDE_CODE_OAUTH_TOKEN" not in env
+    assert env["WSLENV"] == "ORDERDESK_X/p:CLAUDE_CONFIG_DIR/p"
     argv = lw.argv(["-p", "x"])
     assert argv[:9] == ["wsl.exe", "-d", "Ubuntu", "--cd", "/home/r/stem-factory-dev", "--exec",
-                        "bash", "-lc", 'exec "$0" "$@"']
+                        "bash", "-lc", cc.WSL_START]
     assert argv[9:] == ["claude", "-p", "x"] and TEST_KEY not in " ".join(argv)
-    assert "ANTHROPIC_API_KEY" not in lw.env(None)
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="no bash here")
+def test_inside_wsl_a_profiles_sign_in_variables_are_unset_before_claude():
+    env = {**os.environ, "ANTHROPIC_API_KEY": "k", "CLAUDE_CODE_OAUTH_TOKEN": "t",
+           "CLAUDE_CONFIG_DIR": "/kept", "ORDERDESK_X": "kept"}
+    # The full path: on Windows a bare "bash" can start WSL's bash.exe from System32.
+    r = subprocess.run([shutil.which("bash"), "-c", cc.WSL_START, "env"], env=env,
+                       capture_output=True, text=True)
+    names = {line.split("=", 1)[0] for line in r.stdout.splitlines() if "=" in line}
+    if "ORDERDESK_X" not in names:
+        pytest.skip("this bash does not see the Windows environment (WSL's bash)")
+    assert "ANTHROPIC_API_KEY" not in names and "CLAUDE_CODE_OAUTH_TOKEN" not in names
+    assert "CLAUDE_CONFIG_DIR" in names
 
 
 @pytest.mark.parametrize("path, want", [

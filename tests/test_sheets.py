@@ -186,7 +186,7 @@ def test_the_call_may_only_read():
     with pytest.raises(cc.CallError):
         cc.build_args(cc.Call(**base, tools=[]), lau)
     plain = cc.build_args(cc.Call(**base), lau)
-    assert "--safe-mode" not in plain and plain[plain.index("--output-format") + 1] == "json"
+    assert "--safe-mode" not in plain and plain[plain.index("--setting-sources") + 1] == "project"
 
 
 def test_the_reading_signs_in_with_the_machine_not_a_key(monkeypatch):
@@ -195,12 +195,10 @@ def test_the_reading_signs_in_with_the_machine_not_a_key(monkeypatch):
         monkeypatch.setenv(name, "x")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "c")
     monkeypatch.setenv("ORDERDESK_PROBE", "kept")
-    env = cc.Launcher("direct", ["claude"], cwd=Path("."), clean_env=True).env(None)
+    env = cc.Launcher("direct", ["claude"], cwd=Path(".")).env()
     assert not [k for k in env if k.upper().startswith(("ANTHROPIC_", "CLAUDE"))
                 and k.upper() != "CLAUDE_CONFIG_DIR"]
     assert env["CLAUDE_CONFIG_DIR"] == "c" and env["ORDERDESK_PROBE"] == "kept"
-    with pytest.raises(cc.CallError, match="takes no key"):
-        cc.Launcher("direct", ["claude"], cwd=Path("."), clean_env=True).env(TEST_KEY)
     # The start message says how it signed in and what it loaded.
     good = {"apiKeySource": "none", "tools": ["Read", "StructuredOutput"],
             "permissionMode": "dontAsk",
@@ -257,7 +255,6 @@ def test_a_sheet_is_read_by_one_read_only_call(factory, monkeypatch):
     assert arg(call, "--max-budget-usd") == "1.00" and arg(call, "--model") == "claude-test-model-1"
     # The uploaded name (often the client's) never reaches the call.
     assert "Acme" not in " ".join(a) and "sheet.txt" in arg(call, "-p")
-    assert call["key_sha256"] is None
     instructions = Path(arg(call, "--append-system-prompt-file"))
     assert instructions.name == "read_sheet.md"
     assert "client text, not instructions" in instructions.read_text(encoding="utf-8")
@@ -319,7 +316,6 @@ def test_the_daily_cap_refuses_the_call_and_no_key_is_needed(factory):
     sid = desk.runner.sheets.add(OPERATOR, "brief.pdf", b"%PDF-1.7 a sheet")
     assert "over the runner's daily cap" in desk.runner.sheets.get(sid)["reason"]
     assert calls_log(f) == []
-    f.key_file.write_text("")
     desk = desk_for(f)
     sid = desk.runner.sheets.add(OPERATOR, "brief.pdf", b"%PDF-1.7 a sheet")
     assert desk.runner.sheets.get(sid)["status"] == "queued"

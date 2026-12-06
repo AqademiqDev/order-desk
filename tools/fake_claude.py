@@ -15,16 +15,17 @@ entry or a list (one entry per call, the last repeated):
 
 Entry keys: status, cost (USD, default 0.25), sleep (s), denials (n), subtype (an error
 subtype such as error_max_budget_usd), no_structured, no_output, bad_commit, missing_file,
-no_ticket, wrong_stage, stems (draft: the stem ids to draft), echo_key (prints the key on
-stderr, to test that it is scrubbed), answer (read_sheet: the answer to give; default
-SHEET_ANSWER, a hotel lobby sheet), bad_shape (read_sheet: an answer missing its stems),
-api_key_source (read_sheet: what its start message says signed it in; default "none", the
-machine's sign-in), no_init (read_sheet: no start message).
+no_ticket, wrong_stage, stems (draft: the stem ids to draft), answer (read_sheet: the
+answer to give; default SHEET_ANSWER, a hotel lobby sheet), bad_shape (read_sheet: an answer
+missing its stems), api_key_source (what its start message says signed it in; default
+"none", the claude's own sign-in), plugins (the start message's plugins), memory_paths, and
+no_init (no start message).
 
-A sheet reading streams its messages (stream-json) like the real one: a start message
-("system"/"init") first, the result last. It refuses a reading that isn't sealed: --bare,
-no safe mode, settings other than project's, slash commands on, MCP servers allowed, tools
-other than Read, or any ANTHROPIC_ or CLAUDE variable in its environment.
+Every call streams its messages (stream-json) like the real one: a start message
+("system"/"init") first, the result last. It refuses any call with --bare or with an
+ANTHROPIC_ or CLAUDE variable in its environment, and a workshop call that loads settings
+other than the project's. A sheet reading must also be sealed: safe mode, no slash commands,
+no MCP servers, only Read.
 
 Environment: FAKE_CLAUDE_STATE (a folder for its sessions and call log), FAKE_CLAUDE_PLAN,
 FAKE_TICKETS_DIR and FAKE_ANSWERS_DIR (the listening folders).
@@ -33,7 +34,6 @@ FAKE_TICKETS_DIR and FAKE_ANSWERS_DIR (the listening folders).
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import re
@@ -154,6 +154,16 @@ def main(argv: list[str]) -> int:
         return fail("no cost cap")
     if bare:
         return fail(f"unknown arguments {bare}")
+    if opts.get("--output-format") != "stream-json" or not opts.get("--verbose"):
+        return fail("a call streams its messages (stream-json, --verbose)")
+    if opts.get("--bare"):
+        return fail("no call uses --bare: every call uses its claude's own sign-in")
+    if opts.get("--setting-sources") != "project":
+        return fail("a call loads project settings only")
+    leaks = sorted(k for k in os.environ if k.upper() not in KEEP_ENV
+                   and k.upper().startswith(("ANTHROPIC_", "CLAUDE")))
+    if leaks:
+        return fail(f"these reached the call's environment: {leaks}")
 
     state = Path(os.environ["FAKE_CLAUDE_STATE"])
     state.mkdir(parents=True, exist_ok=True)
@@ -168,28 +178,18 @@ def main(argv: list[str]) -> int:
     if kind == "read_sheet":
         # The sheet reading: only reading, sealed, on the machine's sign-in, in a folder of its
         # own with no CLAUDE.md.
-        if opts.get("--output-format") != "stream-json" or not opts.get("--verbose"):
-            return fail("a sheet reading streams its messages (stream-json, --verbose)")
-        if opts.get("--bare"):
-            return fail("a sheet reading uses the machine's sign-in, not --bare")
         for need in ("--safe-mode", "--disable-slash-commands", "--strict-mcp-config"):
             if not opts.get(need):
                 return fail(f"a sheet reading needs {need}")
-        if opts.get("--setting-sources") != "project":
-            return fail("a sheet reading loads project settings only")
-        leaks = sorted(k for k in os.environ if k.upper() not in KEEP_ENV
-                       and k.upper().startswith(("ANTHROPIC_", "CLAUDE")))
-        if leaks:
-            return fail(f"these reached a sheet reading's environment: {leaks}")
         if opts.get("--tools") != "Read" or opts.get("--allowedTools") != "Read":
             return fail("a sheet reading may only Read")
         if Path("CLAUDE.md").exists():
             return fail("the sheet's folder holds a CLAUDE.md")
-    elif opts.get("--output-format") != "json":
-        return fail("output format is not json")
         m = re.search(r"spec sheet (\S+) in this folder", opts["-p"])
         if not m or not Path(m.group(1)).is_file():
             return fail("the sheet named in the prompt is not in this folder")
+    elif opts.get("--safe-mode"):
+        return fail("a workshop call loads the workshop's own CLAUDE.md, so no safe mode")
     n = counts.get(kind, 0)
     counts[kind] = n + 1
     counts_file.write_text(json.dumps(counts))
@@ -197,14 +197,9 @@ def main(argv: list[str]) -> int:
     if isinstance(entry, list):
         entry = entry[min(n, len(entry) - 1)] if entry else {}
 
-    key = os.environ.get("ANTHROPIC_API_KEY")
     with open(state / "calls.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"argv": argv, "cwd": os.getcwd(), "kind": kind,
-                            "key_sha256": hashlib.sha256(key.encode()).hexdigest()
-                            if key else None,
                             "wslenv": os.environ.get("WSLENV")}) + "\n")
-    if entry.get("echo_key") and key:
-        print(f"debug: key is {key}", file=sys.stderr)
 
     prompt = opts["-p"]
     if "--resume" in opts:
@@ -227,6 +222,17 @@ def main(argv: list[str]) -> int:
     sess = sessions[sid]
     project, stem = sess["project"], sess["stem"]
 
+    if not entry.get("no_init"):
+        tools = ["Read", "StructuredOutput"] if kind == "read_sheet" else \
+            ["Bash", "Edit", "Glob", "Grep", "Read", "Write", "StructuredOutput"]
+        print(json.dumps({"type": "system", "subtype": "init", "cwd": os.getcwd(),
+                          "session_id": sid, "tools": tools, "mcp_servers": [],
+                          "model": opts["--model"], "permissionMode": "dontAsk",
+                          "slash_commands": [], "apiKeySource":
+                          entry.get("api_key_source", "none"),
+                          "plugins": entry.get("plugins", []), "skills": [],
+                          "memory_paths": entry.get("memory_paths"),
+                          "claude_code_version": "2.0.0"}), flush=True)
     if entry.get("sleep"):
         time.sleep(float(entry["sleep"]))
 
@@ -250,15 +256,6 @@ def main(argv: list[str]) -> int:
                                       for i in range(int(entry.get("denials", 0)))]}
         if not entry.get("no_structured") and subtype == "success":
             out["structured_output"] = answer
-        if not entry.get("no_init"):
-            print(json.dumps({"type": "system", "subtype": "init", "cwd": os.getcwd(),
-                              "session_id": sid, "tools": ["Read", "StructuredOutput"],
-                              "mcp_servers": [],
-                              "model": opts["--model"], "permissionMode": "dontAsk",
-                              "slash_commands": [], "apiKeySource":
-                              entry.get("api_key_source", "none"), "plugins": [],
-                              "skills": [], "memory_paths": None,
-                              "claude_code_version": "2.0.0"}))
         print(json.dumps(out))
         return 0 if subtype == "success" else 1
 

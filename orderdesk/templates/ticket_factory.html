@@ -60,7 +60,7 @@
   <table>
     <tr><th></th><th>Step</th><th>From</th><th>To</th><th>Play just this step</th><th>Readings</th></tr>
     {% for o in q.options %}{% set a, b = parse_time(o.start), parse_time(o.end) %}
-    <tr><td style="width:32px"><input type="radio" name="a_{{ qid }}" value="{{ o.label }}" {{ 'checked' if q.default == o.label }}></td>
+    <tr><td style="width:32px"><input type="radio" name="a_{{ qid }}" value="{{ o.label }}"></td>
       <td><strong>{{ o.label }}</strong>{% if q.default == o.label %} <span class="dim" style="font-size:12px">(suggested)</span>{% endif %}</td>
       <td class="mono">{{ o.start }}</td><td class="mono">{{ o.end }}</td>
       <td><button type="button" class="quiet" data-q="{{ qid }}" data-play='{{ [sf.file]|tojson }}' data-base="/audio/factory/{{ t.id }}?f=" data-start="{{ a }}" data-end="{{ b }}">Play {{ o.label }}</button>
@@ -76,18 +76,19 @@
 
   <div style="margin-top:10px">
   {% if q.type == 'pick_one' %}
-    <div class="choice">{% for o in q.options %}<label><input type="radio" name="a_{{ qid }}" value="{{ o }}" {{ 'checked' if q.default == o }}> {{ o }}{% if q.default == o %} <span class="dim" style="font-size:12px">(suggested)</span>{% endif %}</label>{% endfor %}
+    <div class="choice">{% for o in q.options %}<label><input type="radio" name="a_{{ qid }}" value="{{ o }}"> {{ o }}{% if q.default == o %} <span class="dim" style="font-size:12px">(suggested)</span>{% endif %}</label>{% endfor %}
     {% if can_change %}<label><input type="radio" name="a_{{ qid }}" value="change"> Change</label>{% endif %}</div>
   {% elif q.type == 'pick_any' %}
-    <div class="choice" style="flex-wrap:wrap">{% for o in q.options %}<label><input type="checkbox" name="pick_{{ qid }}" value="{{ o }}" {{ 'checked' if q.default and o in q.default }}> {{ o }}{% if q.default and o in q.default %} <span class="dim" style="font-size:12px">(suggested)</span>{% endif %}</label>{% endfor %}</div>
-    {% if can_change %}<div class="choice" style="margin-top:4px"><label><input type="radio" name="a_{{ qid }}" value="picks" checked> These picks</label><label><input type="radio" name="a_{{ qid }}" value="change"> Change instead</label></div>{% endif %}
+    <div class="choice" style="flex-wrap:wrap">{% for o in q.options %}<label><input type="checkbox" name="pick_{{ qid }}" value="{{ o }}"> {{ o }}{% if q.default and o in q.default %} <span class="dim" style="font-size:12px">(suggested)</span>{% endif %}</label>{% endfor %}</div>
+    {% if can_change %}<div class="choice" style="margin-top:4px"><label><input type="radio" name="a_{{ qid }}" value="picks"> These picks</label><label><input type="radio" name="a_{{ qid }}" value="change"> Change instead</label></div>{% endif %}
   {% elif q.type in ('pass_fail', 'keep_toss') %}
-    <div class="choice">{% for v in (['pass', 'fail'] if q.type == 'pass_fail' else ['keep', 'toss']) %}<label><input type="radio" name="a_{{ qid }}" value="{{ v }}" {{ 'checked' if q.default == v }}> {{ v|capitalize }}{% if q.default == v %} <span class="dim" style="font-size:12px">(suggested)</span>{% endif %}</label>{% endfor %}
+    <div class="choice">{% for v in (['pass', 'fail'] if q.type == 'pass_fail' else ['keep', 'toss']) %}<label><input type="radio" name="a_{{ qid }}" value="{{ v }}"> {{ v|capitalize }}{% if q.default == v %} <span class="dim" style="font-size:12px">(suggested)</span>{% endif %}</label>{% endfor %}
     {% if can_change %}<label><input type="radio" name="a_{{ qid }}" value="change"> Change</label>{% endif %}</div>
   {% elif q.type == 'pick_step' %}
     {% if can_change %}<div class="choice"><label><input type="radio" name="a_{{ qid }}" value="change"> Change (none of these steps)</label></div>{% endif %}
   {% elif q.type == 'note' %}
-    <label>Your answer (kept word for word)</label><textarea name="text_{{ qid }}" rows="3" style="width:100%">{{ q.default or '' }}</textarea>
+    <label>Your answer (kept word for word)</label><textarea name="text_{{ qid }}" rows="3" style="width:100%"></textarea>
+    {% if q.default %}<div class="dim" style="font-size:12px">Suggested: {{ q.default }}</div>{% endif %}
   {% endif %}
   </div>
 

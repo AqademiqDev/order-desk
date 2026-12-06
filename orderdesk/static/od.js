@@ -315,7 +315,10 @@
       // ticking picks in a pick-any question decides its "These picks" answer
       const card = el.closest("[data-qcard]");
       if (card && el.type === "checkbox" && el.name.startsWith("pick_"))
-        $$("input[type=radio]", card).forEach(r => touched.add(r.name));
+        $$("input[type=radio]", card).forEach(r => {
+          touched.add(r.name);
+          if (r.value === "picks") r.checked = true;
+        });
       paint();
     };
     form.addEventListener("click", touch);   // clicking the suggested answer itself fires no change

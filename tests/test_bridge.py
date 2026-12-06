@@ -273,9 +273,11 @@ def test_a_person_answers_his_section_8_ticket_on_the_desk(tmp_path, tickets, an
         for text in ("Which pad sounds most even and real?", "Headphones. Play q1 alone first",
                      "Play with HOST_zone_mix.wav", "0:04 join", "-3.1 dBTP, worst join -1.2 dB",
                      "Play -22 LUFS", 'data-start="2.0" data-end="4.0"', "(suggested)",
-                     'value="seed 0" checked', 'value="-22 LUFS" checked',
+                     'value="seed 0">', 'value="-22 LUFS">',
                      "never used to decide", "/static/listening.js"):
             assert text in page, text
+        # Nothing starts ticked: a suggestion is shown, never chosen for the person.
+        assert " checked" not in page.split("<form", 1)[1]
         assert 'name="a_q2" value="change"' not in page  # allow_change false
         # The WAV as it is: the same bytes, 24-bit, no re-encode.
         r = c.get(f"/audio/factory/{TID}?f=audio/HOST_pad_levels.wav")
@@ -323,7 +325,12 @@ def test_an_operator_may_answer_every_type(tmp_path, tickets, answers):
     with TestClient(app_for(tmp_path, tickets, answers)) as c:
         c.post("/person", data={"name": "Operator", "next": "/orders"})
         page = c.get(f"/listen/factory/{tid}").text
-        assert 'name="pick_q3" value="pad" checked' in page and "Your answer" in page
+        assert 'name="pick_q3" value="pad">' in page and "Your answer" in page
+        assert " checked" not in page.split("<form", 1)[1]
+        # Sent with nothing chosen, the ticket is refused and nothing is written.
+        r = c.post(f"/listen/factory/{tid}", data={"ticket_sha256": shown(tickets, tid)},
+                   follow_redirects=False)
+        assert "error=" in r.headers["location"] and not (answers / f"{tid}.json").exists()
         r = c.post(f"/listen/factory/{tid}", data={
             "ticket_sha256": shown(tickets, tid),
             "a_q1": "seed 2", "a_q2": "-24 LUFS", "pick_q3": ["pad", "pulse"],

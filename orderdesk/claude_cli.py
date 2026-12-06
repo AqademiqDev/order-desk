@@ -1,22 +1,24 @@
 """Claude Code with no chat window: one `claude -p` call per runner stage (step 3).
 
-Builds the command, runs it with a time limit, and reads its one JSON result. Facts this
-relies on (Claude Code docs, read 5 Dec 2026):
+Builds the command, runs it with a time limit, and reads its messages. Facts this relies on
+(Claude Code docs, read 5 Dec 2026):
 
-- `--output-format json` prints one result object: result, session_id, total_cost_usd (an
-  estimate, not the bill), num_turns, is_error, subtype, permission_denials and, with
-  `--json-schema`, the answer in structured_output.
+- `--output-format stream-json --verbose` prints one JSON message a line: first the start
+  message ("system"/"init": how it signed in, its tools, what it loaded), last one result
+  object: result, session_id, total_cost_usd (an estimate, not the bill), num_turns,
+  is_error, subtype, permission_denials and, with `--json-schema`, the answer in
+  structured_output.
 - In print mode a tool call that would need approval is refused, not left waiting. Every
   call here runs in dontAsk mode with the stage's allow list, so anything else is refused.
   The workshop's own deny rules and sandbox still win over the allow list.
 - `--max-budget-usd` stops a call at a cap but can overshoot a little; there is no time-out
   flag, so the time limit is kept here.
 
-The workshop calls' API key goes only into the child's environment (through WSLENV in "wsl"
-mode). It never reaches a command line, a log, a page or the database, and it is scrubbed from
-any text kept. The sheet reading takes no key: it signs in with this machine's Claude Code
-sign-in (the plan), its environment drops every ANTHROPIC_ and CLAUDE variable, and its start
-message is checked for how it signed in and what it loaded.
+No API key anywhere (decided 6 Dec 2026): every call signs in with its claude's own Claude
+Code sign-in (R13's plan). No ANTHROPIC_ or CLAUDE variable reaches a call: they are dropped
+from the child's environment and from WSLENV, and inside WSL the login shell unsets any its
+profile set before claude starts. Every call's start message is kept and checked: a call that
+signed in with a key (apiKeySource other than "none") waits for a person.
 Never asks for a mode that skips permission checks.
 """
 
@@ -46,8 +48,15 @@ BARE_OK = {"Read", "Glob", "Grep", "LS"}
 # hooks don't; no slash commands; no MCP servers from anywhere. Auth stays the normal sign-in.
 ISOLATED = ["--safe-mode", "--setting-sources", "project", "--disable-slash-commands",
             "--strict-mcp-config"]
-# Kept in an isolated call's environment: where Claude Code keeps its sign-in, and git bash.
+# A workshop call loads the workshop's own settings and CLAUDE.md (project), not the user's.
+WORKSHOP = ["--setting-sources", "project"]
+# Kept in a call's environment: where Claude Code keeps its sign-in, and git bash.
 KEEP_ENV = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH"}
+# Inside WSL: unset every ANTHROPIC_ and CLAUDE variable the login shell's profile set (but
+# KEEP_ENV), then start claude with every argument as it is ("$@", no second quoting).
+WSL_START = ('for v in ${!ANTHROPIC_@} ${!CLAUDE@}; do case $v in '
+             + "|".join(sorted(KEEP_ENV)) + ') ;; *) unset "$v";; esac; done; '
+             'exec "$0" "$@"')
 # With --json-schema Claude Code adds this tool of its own; it only hands back the answer.
 SCHEMA_TOOL = "StructuredOutput"
 # From the start message ("system"/"init"), kept with the call.
@@ -103,16 +112,12 @@ class Launcher:
     cwd: Path | None = None             # direct: the workshop folder
     distro: str = "Ubuntu"
     wsl_cwd: str = ""                   # wsl: the workshop folder inside WSL
-    # The sheet reading: no ANTHROPIC_ or CLAUDE variable reaches the call (so no key, proxy or
-    # parent session can sign it in), and no key may be given.
-    clean_env: bool = False
 
     def argv(self, args: list[str]) -> list[str]:
         if self.kind == "wsl":
-            # A login shell finds claude on the user's PATH; "$@" passes every argument
-            # as it is, with no second round of shell quoting.
+            # A login shell finds claude on the user's PATH (WSL_START).
             return ["wsl.exe", "-d", self.distro, "--cd", self.wsl_cwd, "--exec", "bash",
-                    "-lc", 'exec "$0" "$@"', *self.command, *args]
+                    "-lc", WSL_START, *self.command, *args]
         return [*self.command, *args]
 
     def argv_git(self, args: list[str]) -> list[str]:
@@ -132,21 +137,19 @@ class Launcher:
             return w
         return str(p)
 
-    def env(self, key: str | None) -> dict[str, str]:
-        env = dict(os.environ)
-        env.pop("ANTHROPIC_API_KEY", None)
-        if self.clean_env:
-            if key:
-                raise CallError("A call on this machine's Claude sign-in takes no key.")
-            return {k: v for k, v in env.items() if k.upper() in KEEP_ENV
-                    or not k.upper().startswith(("ANTHROPIC_", "CLAUDE"))}
-        if key:
-            env["ANTHROPIC_API_KEY"] = key
-            if self.kind == "wsl":
-                share = [w for w in env.get("WSLENV", "").split(":")
-                         if w and not w.startswith("ANTHROPIC_API_KEY")]
-                env["WSLENV"] = ":".join(share + ["ANTHROPIC_API_KEY/u"])
+    def env(self) -> dict[str, str]:
+        """This process's environment with no ANTHROPIC_ or CLAUDE variable (so no key, proxy
+        or parent session can sign a call in), and none named in WSLENV."""
+        env = {k: v for k, v in os.environ.items() if not _signs_in(k)}
+        if "WSLENV" in env:
+            env["WSLENV"] = ":".join(w for w in env["WSLENV"].split(":")
+                                     if w and not _signs_in(w.split("/")[0]))
         return env
+
+
+def _signs_in(name: str) -> bool:
+    n = name.upper()
+    return n.startswith(("ANTHROPIC_", "CLAUDE")) and n not in KEEP_ENV
 
 
 @dataclass
@@ -161,9 +164,8 @@ class Call:
     time_limit_s: float
     session_id: str | None = None       # a new session with this id
     resume: str | None = None           # or carry on this session
-    # The sheet reading only: Claude Code's safe mode and no user settings (ISOLATED), its
-    # messages streamed so the start message can be checked; and only these tools exist at all
-    # (--tools).
+    # The sheet reading only: Claude Code's safe mode and no user settings (ISOLATED); and
+    # only these tools exist at all (--tools). Other calls load the workshop's own (WORKSHOP).
     isolated: bool = False
     tools: list[str] | None = None
 
@@ -181,8 +183,7 @@ def build_args(call: Call, launcher: Launcher) -> list[str]:
     sid = call.resume or call.session_id
     if not UUID.match(sid or ""):
         raise CallError("A session id must be a UUID.")
-    fmt = ["stream-json", "--verbose"] if call.isolated else ["json"]
-    args = ["-p", call.prompt, "--output-format", *fmt,
+    args = ["-p", call.prompt, "--output-format", "stream-json", "--verbose",
             "--json-schema", json.dumps(call.schema, separators=(",", ":")),
             "--permission-mode", PERMISSION_MODE,
             "--allowedTools", ",".join(call.allowed),
@@ -191,20 +192,13 @@ def build_args(call: Call, launcher: Launcher) -> list[str]:
             "--max-turns", str(int(call.max_turns)),
             "--model", call.model,
             "--append-system-prompt-file", launcher.path_arg(call.instructions)]
-    if call.isolated:
-        args += ISOLATED
+    args += ISOLATED if call.isolated else WORKSHOP
     if call.tools is not None:
         if not call.tools or set(call.tools) - BARE_OK:
             raise CallError("--tools here may only name read tools.")
         args += ["--tools", ",".join(call.tools)]
     args += ["--resume", call.resume] if call.resume else ["--session-id", call.session_id]
     return args
-
-
-def scrub(text: str, key: str | None) -> str:
-    if key and text:
-        text = text.replace(key, "[key]")
-    return text
 
 
 @dataclass
@@ -259,8 +253,11 @@ def parse_init(stdout: str) -> dict | None:
     return None
 
 
-def check_init(init: dict | None, tools: list[str]) -> list[str]:
-    """What is wrong with an isolated call's start message, in plain words."""
+def check_init(init: dict | None, tools: list[str] | None = None) -> list[str]:
+    """What is wrong with a call's start message, in plain words. Every call: signed in with
+    no key, dontAsk, no plugin but Claude Code's own, no user auto-memory. With `tools` (the
+    sealed sheet reading) also: only those tools, and no MCP servers, skills, slash commands
+    or memory of any kind."""
     if init is None:
         return ["Its start message was not seen, so how it signed in and what it loaded "
                 "can't be checked."]
@@ -269,7 +266,7 @@ def check_init(init: dict | None, tools: list[str]) -> list[str]:
         errs.append(f"It signed in with {init.get('apiKeySource')!r}, not this machine's "
                     "Claude sign-in.")
     have = set(init.get("tools") or [])
-    if not set(tools) <= have or have - set(tools) - {SCHEMA_TOOL}:
+    if tools is not None and (not set(tools) <= have or have - set(tools) - {SCHEMA_TOOL}):
         errs.append(f"It had the tools {init.get('tools')}, not only {tools}.")
     if init.get("permissionMode") != PERMISSION_MODE:
         errs.append(f"It ran in permission mode {init.get('permissionMode')!r}.")
@@ -279,6 +276,11 @@ def check_init(init: dict | None, tools: list[str]) -> list[str]:
     plugins = [p for p in init.get("plugins") or [] if not _builtin(p)]
     if plugins:
         errs.append(f"It loaded plugins: {plugins}.")
+    if tools is None:
+        mem = init.get("memory_paths")
+        if isinstance(mem, dict) and mem.get("auto"):
+            errs.append(f"It loaded the user's auto-memory: {mem.get('auto')}.")
+        return errs
     for k, what in (("mcp_servers", "MCP servers"), ("skills", "skills"),
                     ("slash_commands", "slash commands"), ("memory_paths", "memory")):
         if init.get(k):
@@ -291,9 +293,17 @@ def _builtin(p) -> bool:
             and str(p.get("source", "")).endswith("@builtin"))
 
 
-def outcome_of(stdout: str, stderr: str, code: int | None, key: str | None) -> Outcome:
-    tail = scrub((stdout[-TAIL_CHARS // 2:] + ("\n--- stderr ---\n" + stderr[-TAIL_CHARS // 2:]
-                                              if stderr.strip() else "")), key)
+def init_matters(o: Outcome) -> bool:
+    """Whether a call's start message is checked: not when it never started, nor when it was
+    cut off before printing one (it waits for a person as "interrupted" all the same)."""
+    if o.outcome == "could_not_start":
+        return False
+    return not (o.init is None and o.outcome in ("stopped", "interrupted", "time_limit"))
+
+
+def outcome_of(stdout: str, stderr: str, code: int | None) -> Outcome:
+    tail = stdout[-TAIL_CHARS // 2:] + ("\n--- stderr ---\n" + stderr[-TAIL_CHARS // 2:]
+                                        if stderr.strip() else "")
     init = parse_init(stdout)
     d = parse(stdout)
     if d is None:
@@ -303,7 +313,7 @@ def outcome_of(stdout: str, stderr: str, code: int | None, key: str | None) -> O
     o = Outcome("ok", code, session_id=d.get("session_id"),
                 cost_reported_usd=_num(d.get("total_cost_usd")),
                 num_turns=d.get("num_turns") if isinstance(d.get("num_turns"), int) else None,
-                subtype=subtype, result_text=scrub(str(d.get("result", "") or ""), key),
+                subtype=subtype, result_text=str(d.get("result", "") or ""),
                 structured=structured if isinstance(structured, dict) else None,
                 denials=d.get("permission_denials") or [], output_tail=tail, init=init)
     if "budget" in subtype:
@@ -374,19 +384,19 @@ def _stop_gently(proc: subprocess.Popen) -> None:
         pass
 
 
-def run(call: Call, launcher: Launcher, key: str | None, grace_s: float = 30.0,
+def run(call: Call, launcher: Launcher, grace_s: float = 30.0,
         on_start=None, stop: threading.Event | None = None) -> Outcome:
     """Runs one call to its end, its time limit, or `stop`. Never raises for what the call
     does; a refusal to build it raises CallError before anything starts."""
     argv = launcher.argv(build_args(call, launcher))
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
     try:
-        proc = subprocess.Popen(argv, cwd=launcher.run_cwd(), env=launcher.env(key),
+        proc = subprocess.Popen(argv, cwd=launcher.run_cwd(), env=launcher.env(),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8",
                                 errors="replace", creationflags=flags)
     except OSError as e:
-        return Outcome("could_not_start", output_tail=scrub(f"{type(e).__name__}: {e}", key))
+        return Outcome("could_not_start", output_tail=f"{type(e).__name__}: {e}")
     _kill_with_us(proc)
     if on_start:
         on_start(proc.pid)
@@ -414,7 +424,7 @@ def run(call: Call, launcher: Launcher, key: str | None, grace_s: float = 30.0,
         time.sleep(0.1)
     for r in readers:
         r.join(timeout=10)
-    o = outcome_of("".join(out), "".join(err), proc.returncode, key)
+    o = outcome_of("".join(out), "".join(err), proc.returncode)
     if why:
         o.outcome = why
     return o
@@ -424,7 +434,7 @@ def version(launcher: Launcher, timeout_s: float = 60.0) -> str:
     """`claude --version`, recorded with every call; '' if it can't be read."""
     try:
         r = subprocess.run(launcher.argv(["--version"]), cwd=launcher.run_cwd(),
-                           env=launcher.env(None), stdin=subprocess.DEVNULL,
+                           env=launcher.env(), stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=timeout_s)
         return r.stdout.strip().splitlines()[-1][:120] if r.stdout.strip() else ""

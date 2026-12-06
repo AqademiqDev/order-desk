@@ -165,6 +165,15 @@ Every call:
   ever asked for;
 - has a cost cap (`--max-budget-usd`), a turn limit, a time limit kept here, and the pinned
   model; its session id is chosen before it starts, so it can be resumed after a crash;
+- signs in with the workshop claude's own Claude Code sign-in (R13's plan); no API key is
+  used anywhere. No `ANTHROPIC_` or `CLAUDE` variable reaches it: they are dropped from its
+  environment and from `WSLENV`, and inside WSL the login shell unsets any its profile set;
+- loads the workshop's own settings and `CLAUDE.md` (`--setting-sources project`), not the
+  user's;
+- streams its messages (`stream-json`); its start message is kept with the call and checked:
+  signed in with no key, `dontAsk`, no plugin but those built into Claude Code, no user
+  auto-memory. A call that fails waits for a person, marked "not trusted", and nothing it
+  reports moves the order on;
 - is checked first: the workshop, not production; the mode in `.factory-mode`; room under the
   order's and the day's caps (a call whose cost is not known counts as its cap);
 - is checked after: the result's shape, refused tool calls, and every commit, ticket and file
@@ -175,9 +184,8 @@ was running is "interrupted" and waits for the producer to press Resume or Start
 nothing runs again on its own. On Windows a call ends when Order Desk ends. The runner holds
 the laptop awake while it has work, and can be paused from the Orders screen.
 
-The API key file sits outside the repo; the key goes only into the workshop calls' environment
-(through `WSLENV` into WSL) and is scrubbed from any output kept. The sheet reading uses no key
-(below). Costs shown are Claude Code's estimates, not the bill.
+Costs shown are Claude Code's estimates, not the bill. On the plan sign-in they count against
+the plan's usage limits; the caps still count them.
 
 ### Reading a spec sheet (step 3, stop 2)
 

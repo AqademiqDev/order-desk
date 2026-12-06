@@ -30,7 +30,7 @@ from . import bridge as br
 from . import claude_cli as cc
 from . import sheets as sh
 from .db import now, today_prefix
-from .settings import REPO_ROOT, Person
+from .settings import Person
 
 RUNNER_SCHEMA = """
 CREATE TABLE IF NOT EXISTS runner_lanes (
@@ -83,7 +83,8 @@ CREATE TABLE IF NOT EXISTS runner_calls (
                                         -- time_limit, stopped, interrupted, could_not_start
     denials_json TEXT NOT NULL DEFAULT '[]',
     output_tail TEXT NOT NULL DEFAULT '',
-    pid INTEGER
+    pid INTEGER,
+    init_json TEXT                      -- the call's start message: sign-in, tools, what loaded
 );
 CREATE TABLE IF NOT EXISTS runner_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
@@ -275,6 +276,9 @@ class Runner:
         with self.db.conn() as c:
             c.executescript(RUNNER_SCHEMA)
             c.executescript(sh.SHEETS_SCHEMA)
+            have = {r[1] for r in c.execute("PRAGMA table_info(runner_calls)")}
+            if "init_json" not in have:
+                c.execute("ALTER TABLE runner_calls ADD COLUMN init_json TEXT")
             sh.migrate(c)
         self.sheets = sh.SheetReader(self)
         self._recover()
@@ -304,10 +308,10 @@ class Runner:
             if where is None:
                 raise RunnerError(f"{folder} can't be reached from WSL.")
             return cc.Launcher("wsl", list(self.s.runner_claude),
-                               distro=self.s.runner_wsl_distro, wsl_cwd=where, clean_env=True)
+                               distro=self.s.runner_wsl_distro, wsl_cwd=where)
         if self.on:
             return cc.Launcher("direct", list(self.s.runner_sheet_claude or self.s.runner_claude),
-                               cwd=folder, clean_env=True)
+                               cwd=folder)
         return None
 
     def workshop(self) -> Workshop:
@@ -341,27 +345,6 @@ class Runner:
                            "already have spent money and made renders. Resume carries on in the "
                            "same session, told to read git status and docs/STATUS.md first; "
                            "Start again opens a new session.", at, st["id"]))
-
-    # ----- the key -----
-
-    def key(self) -> str:
-        f = self.s.runner_key_file
-        if not f:
-            raise RunnerError("No key file is set (runner_key_file).")
-        try:
-            f.resolve().relative_to(REPO_ROOT.resolve())
-        except ValueError:
-            pass
-        else:
-            raise RunnerError("The runner's key file is inside the repo. Keep it outside, so "
-                              "it can never be committed.")
-        try:
-            k = f.read_text(encoding="utf-8").splitlines()[0].strip()
-        except (OSError, IndexError):
-            k = ""
-        if not k:
-            raise RunnerError("The runner's key file is missing or empty.")
-        return k
 
     # ----- the state switch -----
 
@@ -416,7 +399,8 @@ class Runner:
         return self._stage(r)
 
     def calls(self, sid: int) -> list[dict]:
-        return [{**dict(r), "denials": json.loads(r["denials_json"] or "[]")}
+        return [{**dict(r), "denials": json.loads(r["denials_json"] or "[]"),
+                 "init": json.loads(r["init_json"]) if r["init_json"] else None}
                 for r in self.db.all("SELECT * FROM runner_calls WHERE stage_id=? ORDER BY id",
                                      sid)]
 
@@ -554,10 +538,7 @@ class Runner:
             return ["The runner is off in the settings (runner)."]
         if not self.s.runner_model:
             errs.append("No model is set (runner_model).")
-        try:
-            self.key()
-        except RunnerError as e:
-            errs.append(str(e))
+        # No key: the call signs in with the workshop claude's own Claude Code sign-in.
         errs += self._where_errors()
         mode = self.workshop().mode()
         if mode == "production":
@@ -699,7 +680,6 @@ class Runner:
         sid, kind = st["id"], st["kind"]
         project = self.lane(st["order_id"])["project"]
         launcher = self.launcher()
-        key = self.key()
         if kind == "read_answers":
             resume, session = True, st["session_id"]
         elif st["resume_next"] and st["session_id"]:
@@ -734,10 +714,10 @@ class Runner:
             self.db.run("UPDATE runner_calls SET pid=? WHERE id=?", pid, call_id)
 
         try:
-            o = cc.run(call, launcher, key, grace_s=self.s.runner_stop_grace_s,
+            o = cc.run(call, launcher, grace_s=self.s.runner_stop_grace_s,
                        on_start=started, stop=self._stop)
         except cc.CallError as e:
-            o = cc.Outcome("could_not_start", output_tail=cc.scrub(str(e), key))
+            o = cc.Outcome("could_not_start", output_tail=str(e))
         finally:
             self.running_stage = None
         if o.outcome == "stopped":
@@ -750,11 +730,20 @@ class Runner:
             rep = o.cost_reported_usd
             cost = round(rep - before, 6) if resume and rep >= before else rep
         status, reason, result = self._judge(st, o)
+        if cc.init_matters(o):
+            wrong = cc.check_init(o.init)
+            if wrong:
+                # Its result is kept but not acted on: nothing it reports moves the order on.
+                status = "needs_person"
+                reason = ("Not trusted, the call did not start as it should: " + " ".join(wrong)
+                          + (" " + reason if reason else ""))
         with self.db.conn() as c:
             c.execute("UPDATE runner_calls SET finished_at=?, cost_reported_usd=?, cost_usd=?,"
-                      " num_turns=?, outcome=?, denials_json=?, output_tail=? WHERE id=?",
+                      " num_turns=?, outcome=?, denials_json=?, output_tail=?, init_json=?"
+                      " WHERE id=?",
                       (now(), o.cost_reported_usd, cost, o.num_turns, o.outcome,
-                       cc.scrub(json.dumps(o.denials), key), o.output_tail, call_id))
+                       json.dumps(o.denials), o.output_tail,
+                       json.dumps(o.init) if o.init is not None else None, call_id))
             if o.session_id and o.session_id != session:
                 reason = (reason + " " if reason else "") + (
                     f"The call reported session {o.session_id}, not {session}.")

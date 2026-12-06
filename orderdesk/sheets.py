@@ -786,14 +786,14 @@ class SheetReader:
             self.db.run("UPDATE sheet_calls SET pid=? WHERE id=?", pid, call_id)
 
         try:
-            o = cc.run(call, launcher, None, grace_s=self.s.runner_stop_grace_s,
+            o = cc.run(call, launcher, grace_s=self.s.runner_stop_grace_s,
                        on_start=started, stop=self.r._stop)
         except cc.CallError as e:
             o = cc.Outcome("could_not_start", output_tail=str(e))
         if o.outcome == "stopped":
             o.outcome = "interrupted"
         status, reason, answer = self._judge(o)
-        if o.outcome != "could_not_start":
+        if cc.init_matters(o):
             wrong = cc.check_init(o.init, ["Read"])
             if wrong:
                 status = "needs_person"

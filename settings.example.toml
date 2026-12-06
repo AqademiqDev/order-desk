@@ -89,18 +89,17 @@ runner = "off"
 # Windows (//wsl.localhost/Ubuntu/...). Production is refused, by this path and by .factory-mode.
 # runner_workshop_wsl = "/home/<user>/stem-factory-dev"
 # runner_production_dir = "/home/<user>/stem-factory"
-# The program inside WSL ("wsl") or the command here ("direct").
+# The program inside WSL ("wsl") or the command here ("direct"). It signs in with its own
+# Claude Code sign-in (R13's plan): sign in once with `claude` in a WSL terminal. No API key is
+# used anywhere, and no ANTHROPIC_ or CLAUDE variable reaches a call.
 # runner_claude = ["claude"]
 # Spec sheets are read on this machine, in data/sheets/<n>/ (never in the workshop). In "wsl"
 # mode that goes through WSL with runner_claude; to read them with claude on Windows instead:
 # runner_sheet_claude = ["C:/Users/<you>/AppData/Local/Microsoft/WinGet/Links/claude.exe"]
-# The sheet reading signs in with that claude's own Claude Code sign-in (the plan): no key, and
-# no ANTHROPIC_ or CLAUDE variable reaches it. Sign in once with `claude` in a terminal.
-# A text file OUTSIDE the repo holding the Anthropic API key alone on its first line, for the
-# workshop's calls. The key goes only into each call's environment; it is never written or shown.
-# runner_key_file = "C:/Users/<you>/.orderdesk/anthropic-api-key.txt"
-# One model, by its full name, recorded with every call.
-# runner_model = "<full model name>"
+# That claude signs in with its own Claude Code sign-in too: sign in once with `claude` in a
+# terminal. (runner_key_file is retired: Order Desk refuses to start if it is set.)
+# One model, by its full name, for every runner call, recorded with every call (decision 7).
+# runner_model = "claude-opus-5-5"
 # Caps in USD. A call is refused when its own cap could take the order or the day past theirs.
 # Starting numbers, to be replaced by the ones measured at step 3, stop 3.
 runner_caps_usd = { sheet = 1.0, draft_specs = 2.0, make_stem = 3.0, read_answers = 1.0 }

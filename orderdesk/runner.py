@@ -734,6 +734,11 @@ class Runner:
         status, reason, result = self._judge(st, o)
         if cc.init_matters(o):
             wrong = cc.check_init(o.init)
+            if o.init is not None:
+                # The start message does not list CLAUDE.md files; the session record does.
+                files = cc.claude_md_loaded(launcher, session)
+                o.init["claude_md_files"] = files
+                wrong += cc.check_claude_md(files, launcher.where())
             if wrong:
                 # Its result is kept but not acted on: nothing it reports moves the order on.
                 status = "needs_person"

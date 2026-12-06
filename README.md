@@ -168,13 +168,23 @@ Every call:
 - signs in with the workshop claude's own Claude Code sign-in (R13's plan); no API key is
   used anywhere. No `ANTHROPIC_` or `CLAUDE` variable reaches it: they are dropped from its
   environment and from `WSLENV`, and inside WSL the login shell unsets any its profile set;
-- loads the workshop's own settings and `CLAUDE.md` (`--setting-sources project`), not the
-  user's;
+- loads the workshop's own settings and `CLAUDE.md`, and nothing of the user's or the
+  account's: `--setting-sources project` (no user settings), `--strict-mcp-config` (no MCP
+  servers, the account's claude.ai connectors included), `--disable-slash-commands` (no skills
+  or commands), `--tools Read,Glob,Grep,Write,Edit,Bash` (no other tool exists), and
+  `--settings` that turn auto-memory off and exclude every `CLAUDE.md` outside the workshop
+  (the user's `~/.claude`, and any in a folder above the workshop). `--setting-sources` alone
+  does not keep the user's `CLAUDE.md` out (found in a dry run of Claude Code 2.1.337);
 - streams its messages (`stream-json`); its start message is kept with the call and checked:
-  signed in with no key, `dontAsk`, no plugin but those built into Claude Code, no user
-  auto-memory. A call that fails waits for a person, marked "not trusted", and nothing it
-  reports moves the order on;
-- is checked first: the workshop, not production; the mode in `.factory-mode`; room under the
+  signed in with no key, `dontAsk`, only the stage tools, no MCP servers, skills, commands or
+  memory, no plugin but those built into Claude Code. The start message does not list
+  `CLAUDE.md` files, so after the call Order Desk reads them from the session's own record
+  (in WSL, `~/.claude/projects/`, only its "instructions" entries): the workshop's own must be
+  there and none from outside. A call that fails either check waits for a person, marked "not
+  trusted", and nothing it reports moves the order on. A call claude refuses to start (the
+  factory's sandbox fails closed, say) waits for a person with claude's reason;
+- is checked first: the workshop, not production; make mode in `.factory-mode` (catalogue
+  orders only, draft specs included); room under the
   order's and the day's caps (a call whose cost is not known counts as its cap);
 - is checked after: the result's shape, refused tool calls, and every commit, ticket and file
   it names. Anything that does not hold up waits for a person, with the reason.

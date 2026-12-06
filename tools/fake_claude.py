@@ -19,9 +19,16 @@ no_ticket, wrong_stage, stems (draft: the stem ids to draft), answer (read_sheet
 answer to give; default SHEET_ANSWER, a hotel lobby sheet), bad_shape (read_sheet: an answer
 missing its stems), api_key_source (what its start message says signed it in; default
 "none", the claude's own sign-in), plugins (the start message's plugins), memory_paths,
-no_init (no start message), and startup_failure (refuse to start as the real one does when
+no_init (no start message), startup_failure (refuse to start as the real one does when
 a sandbox the settings require is missing: no start message, a result with
-startup_failure_reason, nothing spent).
+startup_failure_reason, nothing spent), extra_tools, mcp_servers and skills (more in its
+start message), claude_md (more CLAUDE.md files in its session record), no_own_claude_md (the
+workshop's own CLAUDE.md left out of it) and no_record (no session record).
+
+A workshop call must be sealed the runner's way (--strict-mcp-config,
+--disable-slash-commands, only the stage tools, auto-memory off, CLAUDE.md files outside the
+workshop excluded). Like the real one it writes a session record with the CLAUDE.md files it
+"loaded", under $CLAUDE_CONFIG_DIR/projects/ (only when CLAUDE_CONFIG_DIR is set).
 
 Every call streams its messages (stream-json) like the real one: a start message
 ("system"/"init") first, the result last. It refuses any call with --bare or with an
@@ -53,7 +60,7 @@ UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 FLAGS_WITH_VALUE = {"-p", "--output-format", "--json-schema", "--permission-mode",
                     "--allowedTools", "--disallowedTools", "--max-budget-usd", "--max-turns",
                     "--model", "--append-system-prompt-file", "--session-id", "--resume",
-                    "--tools", "--setting-sources"}
+                    "--tools", "--setting-sources", "--settings"}
 BOOL_FLAGS = {"--bare", "--strict-mcp-config", "--safe-mode", "--disable-slash-commands",
               "--verbose"}
 KEEP_ENV = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH"}
@@ -192,6 +199,15 @@ def main(argv: list[str]) -> int:
             return fail("the sheet named in the prompt is not in this folder")
     elif opts.get("--safe-mode"):
         return fail("a workshop call loads the workshop's own CLAUDE.md, so no safe mode")
+    else:
+        for need in ("--strict-mcp-config", "--disable-slash-commands"):
+            if not opts.get(need):
+                return fail(f"a workshop call needs {need}")
+        if opts.get("--tools") != "Read,Glob,Grep,Write,Edit,Bash":
+            return fail("a workshop call has only the stage tools")
+        st = json.loads(opts.get("--settings") or "{}")
+        if st.get("autoMemoryEnabled") is not False or not st.get("claudeMdExcludes"):
+            return fail("a workshop call turns auto-memory off and excludes outside CLAUDE.md")
     n = counts.get(kind, 0)
     counts[kind] = n + 1
     counts_file.write_text(json.dumps(counts))
@@ -236,13 +252,28 @@ def main(argv: list[str]) -> int:
         tools = ["Read", "StructuredOutput"] if kind == "read_sheet" else \
             ["Bash", "Edit", "Glob", "Grep", "Read", "Write", "StructuredOutput"]
         print(json.dumps({"type": "system", "subtype": "init", "cwd": os.getcwd(),
-                          "session_id": sid, "tools": tools, "mcp_servers": [],
+                          "session_id": sid, "tools": tools + entry.get("extra_tools", []),
+                          "mcp_servers": entry.get("mcp_servers", []),
                           "model": opts["--model"], "permissionMode": "dontAsk",
                           "slash_commands": [], "apiKeySource":
                           entry.get("api_key_source", "none"),
-                          "plugins": entry.get("plugins", []), "skills": [],
+                          "plugins": entry.get("plugins", []),
+                          "skills": entry.get("skills", []),
                           "memory_paths": entry.get("memory_paths"),
                           "claude_code_version": "2.0.0"}), flush=True)
+        if kind != "read_sheet" and os.environ.get("CLAUDE_CONFIG_DIR") \
+                and not entry.get("no_record"):
+            where = str(Path.cwd().resolve())
+            files = [] if entry.get("no_own_claude_md") or not Path("CLAUDE.md").is_file() \
+                else [str(Path(where) / "CLAUDE.md")]
+            rec = (Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects"
+                   / re.sub(r"[^A-Za-z0-9]", "-", where) / f"{sid}.jsonl")
+            rec.parent.mkdir(parents=True, exist_ok=True)
+            with open(rec, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "attachment", "attachment": {
+                    "type": "instructions", "files": [{"path": p} for p in
+                                                      files + entry.get("claude_md", [])]}},
+                    separators=(",", ":")) + "\n")
     if entry.get("sleep"):
         time.sleep(float(entry["sleep"]))
 

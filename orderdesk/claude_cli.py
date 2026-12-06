@@ -48,8 +48,15 @@ BARE_OK = {"Read", "Glob", "Grep", "LS"}
 # hooks don't; no slash commands; no MCP servers from anywhere. Auth stays the normal sign-in.
 ISOLATED = ["--safe-mode", "--setting-sources", "project", "--disable-slash-commands",
             "--strict-mcp-config"]
-# A workshop call loads the workshop's own settings and CLAUDE.md (project), not the user's.
-WORKSHOP = ["--setting-sources", "project"]
+# A workshop call (checked against `claude --help` and free dry runs of 2.1.337, 6 Dec 2026)
+# loads the workshop's own settings and CLAUDE.md, and nothing of the user's or the account's.
+# --setting-sources project keeps the user's settings out, but not CLAUDE.md files: the
+# --settings of workshop_settings() exclude every CLAUDE.md outside the workshop and turn
+# auto-memory off. --strict-mcp-config keeps out every MCP server, the account's claude.ai
+# connectors included. --disable-slash-commands keeps out skills and commands. --tools leaves
+# only the tools a stage uses (no Cron, RemoteTrigger, SendMessage, Workflow, Task, ...).
+WORKSHOP = ["--setting-sources", "project", "--strict-mcp-config", "--disable-slash-commands"]
+WORKSHOP_TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash"]
 # Kept in a call's environment: where Claude Code keeps its sign-in, and git bash.
 KEEP_ENV = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH"}
 # Inside WSL: unset every ANTHROPIC_ and CLAUDE variable the login shell's profile set (but
@@ -129,6 +136,10 @@ class Launcher:
     def run_cwd(self) -> str | None:
         return None if self.kind == "wsl" else str(self.cwd)
 
+    def where(self) -> str:
+        """The workshop folder as claude sees it."""
+        return self.wsl_cwd if self.kind == "wsl" else str(Path(self.cwd).resolve())
+
     def path_arg(self, p: Path) -> str:
         if self.kind == "wsl":
             w = to_wsl(p, self.distro)
@@ -192,11 +203,18 @@ def build_args(call: Call, launcher: Launcher) -> list[str]:
             "--max-turns", str(int(call.max_turns)),
             "--model", call.model,
             "--append-system-prompt-file", launcher.path_arg(call.instructions)]
-    args += ISOLATED if call.isolated else WORKSHOP
-    if call.tools is not None:
-        if not call.tools or set(call.tools) - BARE_OK:
-            raise CallError("--tools here may only name read tools.")
-        args += ["--tools", ",".join(call.tools)]
+    if call.isolated:
+        args += ISOLATED
+        if call.tools is not None:
+            if not call.tools or set(call.tools) - BARE_OK:
+                raise CallError("--tools here may only name read tools.")
+            args += ["--tools", ",".join(call.tools)]
+    else:
+        if call.tools is not None:
+            raise CallError("A workshop call's tools are fixed (WORKSHOP_TOOLS).")
+        args += WORKSHOP + ["--tools", ",".join(WORKSHOP_TOOLS), "--settings",
+                            json.dumps(workshop_settings(launcher.where()),
+                                       separators=(",", ":"))]
     args += ["--resume", call.resume] if call.resume else ["--session-id", call.session_id]
     return args
 
@@ -254,11 +272,24 @@ def parse_init(stdout: str) -> dict | None:
     return None
 
 
+def workshop_settings(where: str) -> dict:
+    """--settings for a workshop call: no auto-memory, and no CLAUDE.md from outside the
+    workshop (`where`, the folder as claude sees it): not the user's (~/.claude of any user),
+    and not one in a folder above the workshop."""
+    parts = where.replace("\\", "/").rstrip("/").split("/")
+    ex = ["/home/*/.claude/**", "/root/.claude/**"]
+    for i in range(len(parts) - 1, 0, -1):
+        up = "/".join(parts[:i])
+        ex += [f"{up}/{n}" for n in ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md",
+                                     ".claude/rules/**")]
+    return {"autoMemoryEnabled": False, "claudeMdExcludes": ex}
+
+
 def check_init(init: dict | None, tools: list[str] | None = None) -> list[str]:
     """What is wrong with a call's start message, in plain words. Every call: signed in with
-    no key, dontAsk, no plugin but Claude Code's own, no user auto-memory. With `tools` (the
-    sealed sheet reading) also: only those tools, and no MCP servers, skills, slash commands
-    or memory of any kind."""
+    no key, dontAsk, no plugin but Claude Code's own, only its tools (`tools`; a workshop
+    call's are WORKSHOP_TOOLS), and no MCP servers, skills, slash commands or memory."""
+    tools = WORKSHOP_TOOLS if tools is None else tools
     if init is None:
         return ["Its start message was not seen, so how it signed in and what it loaded "
                 "can't be checked."]
@@ -267,7 +298,7 @@ def check_init(init: dict | None, tools: list[str] | None = None) -> list[str]:
         errs.append(f"It signed in with {init.get('apiKeySource')!r}, not this machine's "
                     "Claude sign-in.")
     have = set(init.get("tools") or [])
-    if tools is not None and (not set(tools) <= have or have - set(tools) - {SCHEMA_TOOL}):
+    if not set(tools) <= have or have - set(tools) - {SCHEMA_TOOL}:
         errs.append(f"It had the tools {init.get('tools')}, not only {tools}.")
     if init.get("permissionMode") != PERMISSION_MODE:
         errs.append(f"It ran in permission mode {init.get('permissionMode')!r}.")
@@ -277,15 +308,82 @@ def check_init(init: dict | None, tools: list[str] | None = None) -> list[str]:
     plugins = [p for p in init.get("plugins") or [] if not _builtin(p)]
     if plugins:
         errs.append(f"It loaded plugins: {plugins}.")
-    if tools is None:
-        mem = init.get("memory_paths")
-        if isinstance(mem, dict) and mem.get("auto"):
-            errs.append(f"It loaded the user's auto-memory: {mem.get('auto')}.")
-        return errs
+    mem = init.get("memory_paths")
+    if isinstance(mem, dict) and mem.get("auto"):
+        errs.append(f"It loaded the user's auto-memory: {mem.get('auto')}.")
+    elif mem:
+        errs.append(f"It loaded memory: {mem}.")
     for k, what in (("mcp_servers", "MCP servers"), ("skills", "skills"),
-                    ("slash_commands", "slash commands"), ("memory_paths", "memory")):
+                    ("slash_commands", "slash commands")):
         if init.get(k):
-            errs.append(f"It loaded {what}: {init.get(k)}.")
+            errs.append(f"It loaded {what}: {_short(init.get(k))}.")
+    return errs
+
+
+def _short(v) -> str:
+    if isinstance(v, list) and len(v) > 8:
+        names = [x.get("name", x) if isinstance(x, dict) else x for x in v]
+        return f"{len(v)}, among them {names[:8]}"
+    return str(v)
+
+
+def record_slug(where: str) -> str:
+    """The folder name Claude Code keeps a project's session records under."""
+    return re.sub(r"[^A-Za-z0-9]", "-", where)
+
+
+def claude_md_loaded(launcher: Launcher, session_id: str) -> list[str] | None:
+    """The CLAUDE.md files a workshop session loaded, from its own session record (the start
+    message does not list them). None if the record can't be read. Only its "instructions"
+    entries are read; nothing else of the record is kept."""
+    slug = record_slug(launcher.where())
+    if launcher.kind == "wsl":
+        script = ('f="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$1/$2.jsonl"; '
+                  '[ -f "$f" ] || exit 3; grep -F \'"type":"instructions"\' "$f"; exit 0')
+        try:
+            r = subprocess.run(["wsl.exe", "-d", launcher.distro, "--exec", "bash", "-lc",
+                                script, "_", slug, session_id], env=launcher.env(),
+                               capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if r.returncode != 0:
+            return None
+        lines = r.stdout.splitlines()
+    else:
+        base = Path(launcher.env().get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        try:
+            text = (base / "projects" / slug / f"{session_id}.jsonl").read_text(
+                encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        lines = [x for x in text.splitlines() if '"instructions"' in x]
+    files = []
+    for line in lines:
+        try:
+            a = json.loads(line).get("attachment") or {}
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(a, dict) and a.get("type") == "instructions":
+            files += [str(x.get("path")) for x in a.get("files") or [] if isinstance(x, dict)]
+    return sorted(set(files))
+
+
+def check_claude_md(files: list[str] | None, where: str) -> list[str]:
+    """What is wrong with the CLAUDE.md files a workshop session loaded: none from outside
+    the workshop, and the workshop's own among them."""
+    if files is None:
+        return ["Its session record was not found, so the CLAUDE.md files it loaded can't be "
+                "checked."]
+    def norm(p: str) -> str:
+        return p.replace("\\", "/").rstrip("/").lower()
+    w = norm(where)
+    errs = []
+    outside = [f for f in files if not norm(f).startswith(w + "/")]
+    if outside:
+        errs.append(f"It loaded CLAUDE.md files from outside the workshop: {outside}.")
+    if w + "/claude.md" not in [norm(f) for f in files]:
+        errs.append("The workshop's own CLAUDE.md did not load.")
     return errs
 
 

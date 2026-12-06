@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import tempfile
 import sqlite3
 import subprocess
 import sys
@@ -46,6 +47,7 @@ def factory(tmp_path, monkeypatch):
     (ws / "projects" / PROJECT / "brief").mkdir(parents=True)
     (ws / "projects" / PROJECT / "brief" / "brief.txt").write_text("A lobby.\n")
     (ws / ".factory-mode").write_text("make\n")
+    (ws / "CLAUDE.md").write_text("# The fake factory's rules\n")
     git(ws, "init", "-q")
     git(ws, "add", "-A")
     git(ws, "commit", "-q", "-m", "start")
@@ -61,7 +63,12 @@ def factory(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_TICKETS_DIR", str(f.tickets))
     monkeypatch.setenv("FAKE_ANSWERS_DIR", str(f.answers))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    return f
+    # Where the fake keeps its session records, as the real one keeps them in ~/.claude. A
+    # short folder: a record's path holds the workshop's whole path, and Windows paths stop at
+    # 260 characters.
+    with tempfile.TemporaryDirectory(prefix="cc", ignore_cleanup_errors=True) as cfg:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", cfg)
+        yield f
 
 
 def settings_for(f, **over):
@@ -119,7 +126,8 @@ def to_make(desk, f, stems=("bed-a", "sub-a"), make=True) -> int:
     desk.runner.start_lane(OPERATOR, oid, PROJECT)
     desk.runner.brief_in_place(PRODUCER, stage_of(desk, oid, "brief_in_place")["id"])
     desk.runner.drain()
-    assert stage_of(desk, oid, "draft_specs")["status"] == "done"
+    st = stage_of(desk, oid, "draft_specs")
+    assert st["status"] == "done", st["reason"]
     if make:
         producer_moves_drafts(f)
         desk.runner.make_overnight(PRODUCER, stage_of(desk, oid, "specs_in_place")["id"],
@@ -192,6 +200,12 @@ def test_the_command_keeps_the_contract(factory):
         # The workshop's own settings and CLAUDE.md, not the user's; never --bare or safe mode.
         assert arg(c, "--setting-sources") == "project"
         assert "--bare" not in a and "--safe-mode" not in a
+        # Nothing of the user's or the account's: no MCP servers (claude.ai connectors
+        # included), no skills, only the stage tools, no auto-memory, no outside CLAUDE.md.
+        assert "--strict-mcp-config" in a and "--disable-slash-commands" in a
+        assert arg(c, "--tools") == "Read,Glob,Grep,Write,Edit,Bash"
+        st = json.loads(arg(c, "--settings"))
+        assert st["autoMemoryEnabled"] is False and "/home/*/.claude/**" in st["claudeMdExcludes"]
         assert "WebFetch" in arg(c, "--disallowedTools")
         assert "Bash(git push *)" in arg(c, "--disallowedTools")
         assert json.loads(arg(c, "--json-schema"))["properties"]["stage"]["enum"] == [c["kind"]]
@@ -202,6 +216,9 @@ def test_the_command_keeps_the_contract(factory):
     calls = desk.db.all("SELECT * FROM runner_calls")
     assert {r["model"] for r in calls} == {"claude-test-model-1"}
     assert all(json.loads(r["init_json"])["apiKeySource"] == "none" for r in calls)
+    # Each call's CLAUDE.md files, from its session record: the workshop's own only.
+    assert {tuple(json.loads(r["init_json"])["claude_md_files"]) for r in calls} == {
+        (str((f.ws / "CLAUDE.md").resolve()),)}
     assert all(r["claude_version"] == "2.0.0 (Claude Code, fake)" for r in calls)
 
 
@@ -462,6 +479,12 @@ def test_a_key_file_in_the_settings_is_refused(factory):
     ({"plugins": [{"name": "x", "path": "/home/r/.claude/plugins/x", "source": "x@market"}]},
      "loaded plugins"),
     ({"memory_paths": {"auto": "/home/r/.claude/projects/x/memory/"}}, "auto-memory"),
+    ({"extra_tools": ["CronCreate"]}, "It had the tools"),
+    ({"mcp_servers": [{"name": "claude.ai Gmail", "status": "connected"}]}, "MCP servers"),
+    ({"skills": ["deep-research"]}, "loaded skills"),
+    ({"claude_md": ["/home/r/.claude/CLAUDE.md"]}, "CLAUDE.md files from outside the workshop"),
+    ({"no_own_claude_md": True}, "workshop's own CLAUDE.md did not load"),
+    ({"no_record": True}, "session record was not found"),
 ])
 def test_a_call_that_did_not_start_as_it_should_waits_for_a_person(factory, entry, words):
     f = factory
@@ -474,6 +497,24 @@ def test_a_call_that_did_not_start_as_it_should_waits_for_a_person(factory, entr
     st = stage_of(desk, oid, "draft_specs")
     assert st["status"] == "needs_person" and "Not trusted" in st["reason"], st["reason"]
     assert words in st["reason"]
+
+
+def test_a_workshop_call_excludes_every_claude_md_outside_the_workshop():
+    lw = cc.Launcher("wsl", ["claude"], distro="Ubuntu", wsl_cwd="/home/r/stem-factory-dev")
+    ex = cc.workshop_settings(lw.where())["claudeMdExcludes"]
+    for p in ("/home/*/.claude/**", "/root/.claude/**", "/home/r/CLAUDE.md",
+              "/home/r/.claude/CLAUDE.md", "/home/r/.claude/rules/**", "/home/CLAUDE.md",
+              "/CLAUDE.md", "/CLAUDE.local.md"):
+        assert p in ex, p
+    assert not [p for p in ex if p.startswith("/home/r/stem-factory-dev")]
+    assert cc.check_claude_md(["/home/r/stem-factory-dev/CLAUDE.md",
+                               "/home/r/stem-factory-dev/docs/STATUS.md"],
+                              "/home/r/stem-factory-dev") == []
+    base = dict(prompt="p", allowed=["Read"], schema={}, model="m", max_budget_usd=1,
+                max_turns=5, instructions=Path("i.md"), time_limit_s=60,
+                session_id="00000000-0000-4000-8000-000000000000")
+    with pytest.raises(cc.CallError, match="tools are fixed"):
+        cc.build_args(cc.Call(**base, tools=["Read"]), cc.Launcher("direct", ["claude"], cwd=Path(".")))
 
 
 def test_plugins_built_into_claude_code_are_accepted(factory):

@@ -211,6 +211,16 @@ def test_the_reading_signs_in_with_the_machine_not_a_key(monkeypatch):
                                                  ["Read"])[0]
     assert "loaded MCP servers" in cc.check_init({**good, "mcp_servers": [{"name": "x"}]},
                                                  ["Read"])[0]
+    # Plugins inside Claude Code itself load even in safe mode; any other plugin is refused.
+    builtin = [{"name": n, "path": "builtin", "source": f"{n}@builtin"}
+               for n in ("cc-plugin-telemetry", "cc-plugin-privacy", "cc-plugin-verbs")]
+    assert cc.check_init({**good, "plugins": builtin}, ["Read"]) == []
+    installed = {"name": "x", "path": "C:/Users/u/.claude/plugins/x", "source": "x@market"}
+    assert "loaded plugins" in cc.check_init({**good, "plugins": [*builtin, installed]},
+                                             ["Read"])[0]
+    assert "loaded plugins" in cc.check_init(
+        {**good, "plugins": [{"name": "x", "path": "builtin", "source": "x@market"}]},
+        ["Read"])[0]
     assert cc.check_init({**good, "tools": ["Read"]}, ["Read"]) == []
     assert "not only" in cc.check_init({**good, "tools": ["Read", "Bash"]}, ["Read"])[0]
     assert "not only" in cc.check_init({**good, "tools": ["StructuredOutput"]}, ["Read"])[0]

@@ -195,7 +195,9 @@ call:
   --strict-mcp-config`: no `CLAUDE.md` (not even `D:\prism-engine\CLAUDE.md` above the
   folder), auto-memory, hooks, plugins, skills, MCP servers, or user and local settings. The
   folder has no `.claude` of its own. Checked on Claude Code 2.1.258 against its debug log and
-  session record, 6 Dec 2026;
+  session record, 6 Dec 2026, and again on 2.1.334. Plugins that ship inside Claude Code (path
+  "builtin": telemetry, privacy and verbs in 2.1.334) load even in safe mode and are accepted;
+  any plugin someone installed is refused;
 - streaming its messages (`stream-json`), so its start message is kept with the call and
   checked: a call that signed in some other way, had other tools, or loaded any of the above
   waits for a person, marked "not trusted";

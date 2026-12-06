@@ -273,12 +273,22 @@ def check_init(init: dict | None, tools: list[str]) -> list[str]:
         errs.append(f"It had the tools {init.get('tools')}, not only {tools}.")
     if init.get("permissionMode") != PERMISSION_MODE:
         errs.append(f"It ran in permission mode {init.get('permissionMode')!r}.")
-    for k, what in (("mcp_servers", "MCP servers"), ("plugins", "plugins"),
-                    ("skills", "skills"), ("slash_commands", "slash commands"),
-                    ("memory_paths", "memory")):
+    # Plugins that ship inside Claude Code (path "builtin") load even in safe mode, and no flag
+    # turns them off (2.1.334: telemetry, privacy, verbs); accepted, as decided 6 Dec 2026.
+    # Any other plugin, installed by someone, is refused.
+    plugins = [p for p in init.get("plugins") or [] if not _builtin(p)]
+    if plugins:
+        errs.append(f"It loaded plugins: {plugins}.")
+    for k, what in (("mcp_servers", "MCP servers"), ("skills", "skills"),
+                    ("slash_commands", "slash commands"), ("memory_paths", "memory")):
         if init.get(k):
             errs.append(f"It loaded {what}: {init.get(k)}.")
     return errs
+
+
+def _builtin(p) -> bool:
+    return (isinstance(p, dict) and p.get("path") == "builtin"
+            and str(p.get("source", "")).endswith("@builtin"))
 
 
 def outcome_of(stdout: str, stderr: str, code: int | None, key: str | None) -> Outcome:

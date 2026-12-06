@@ -387,6 +387,23 @@ def test_drafting_specs_needs_make_mode_too(factory):
     assert calls_log(f) == []
 
 
+def test_drafting_needs_an_empty_drafts_folder(factory):
+    # A call may not delete files, so old drafts would mix with the new ones (step c).
+    f = factory
+    old = f.ws / "drafts" / PROJECT / "stems" / "old.yaml"
+    old.parent.mkdir(parents=True)
+    old.write_text("id: old\n")
+    desk = desk_for(f)
+    oid, _ = desk.create_order(PRODUCER, lobby_order())
+    desk.runner.start_lane(OPERATOR, oid, PROJECT)
+    desk.runner.brief_in_place(PRODUCER, stage_of(desk, oid, "brief_in_place")["id"])
+    desk.runner.drain()
+    st = stage_of(desk, oid, "draft_specs")
+    assert st["status"] == "refused" and f"drafts/{PROJECT}/ in the workshop is not empty" \
+        in st["reason"], st["reason"]
+    assert calls_log(f) == []
+
+
 def test_a_call_claude_refuses_to_start_says_why(factory):
     f = factory
     plan(f, draft_specs={"startup_failure": True})

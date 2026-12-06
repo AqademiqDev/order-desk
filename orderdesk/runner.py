@@ -244,6 +244,16 @@ class Workshop:
         except OSError:
             return False
 
+    def holds_files(self, rel_dir: str) -> bool:
+        """Any file at all under rel_dir. True when it can't be told (the caller refuses)."""
+        p = self._inside(rel_dir)
+        if p is None:
+            return True
+        try:
+            return p.is_dir() and any(f.is_file() for f in p.rglob("*"))
+        except OSError:
+            return True
+
     def files(self, rel_dir: str, pattern: str = "*") -> list[str]:
         p = self._inside(rel_dir)
         try:
@@ -550,6 +560,14 @@ class Runner:
             errs.append(f"The workshop is in mode {mode!r}; {KIND_NAMES[kind].lower()} needs "
                         + " or ".join(repr(m) for m in MODES[kind]) + ". Only the producer "
                         "switches modes.")
+        lane = self.lane(st["order_id"])
+        if kind == "draft_specs" and lane and not st.get("resume_next") \
+                and self.workshop().holds_files(f"drafts/{lane['project']}"):
+            # Drafting writes a whole project there, and no call may delete files (decided
+            # 6 Dec 2026, after step c): old drafts would mix with the new ones.
+            errs.append(f"drafts/{lane['project']}/ in the workshop is not empty. Drafting "
+                        "writes a whole project there and a call may not delete files, so the "
+                        "producer clears or archives the old drafts first.")
         cap = self.cap(kind)
         so, sd = self.spent_order(st["order_id"]), self.spent_today()
         if so + cap > self.s.runner_cap_order_usd + 1e-9:

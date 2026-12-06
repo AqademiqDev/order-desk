@@ -184,7 +184,8 @@ Every call:
   trusted", and nothing it reports moves the order on. A call claude refuses to start (the
   factory's sandbox fails closed, say) waits for a person with claude's reason;
 - is checked first: the workshop, not production; make mode in `.factory-mode` (catalogue
-  orders only, draft specs included); room under the
+  orders only, draft specs included); for draft specs, an empty `drafts/<project>/` (no call
+  may delete files, so the producer clears or archives old drafts first); room under the
   order's and the day's caps (a call whose cost is not known counts as its cap);
 - is checked after: the result's shape, refused tool calls, and every commit, ticket and file
   it names. Anything that does not hold up waits for a person, with the reason.

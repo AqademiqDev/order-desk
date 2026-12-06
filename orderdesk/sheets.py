@@ -821,7 +821,8 @@ class SheetReader:
             "budget": f"Stopped at its cost cap of USD {self.r.cap('sheet'):.2f}.",
             "turns": f"Stopped at its turn limit of {self.r.max_turns('sheet')}.",
             "interrupted": "Cut off when Order Desk stopped.",
-            "could_not_start": "The call could not start: " + o.output_tail[-300:],
+            "could_not_start": ("Claude Code refused to start: " + o.failure if o.failure
+                                else "The call could not start: " + o.output_tail[-300:]),
             "no_result": "The call ended with no result.",
             "error": "The call ended with an error: " + (o.result_text or o.subtype)[:300],
         }

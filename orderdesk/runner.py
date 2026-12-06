@@ -93,7 +93,9 @@ RUNNER_KINDS = ("draft_specs", "make_stem", "read_answers")
 PERSON_KINDS = ("brief_in_place", "specs_in_place")
 HEAVY = {"make_stem", "read_answers"}   # take the same lock as splits and conforms
 # The workshop mode each runner stage needs (.factory-mode).
-MODES = {"draft_specs": ("make", "build"), "make_stem": ("make",), "read_answers": ("make",)}
+# Catalogue orders only, so every stage runs in make mode (decided 6 Dec 2026); build mode
+# is the producer's own, for new instruments.
+MODES = {"draft_specs": ("make",), "make_stem": ("make",), "read_answers": ("make",)}
 DEFAULT_CAPS = {"sheet": 1.0, "draft_specs": 2.0, "make_stem": 3.0, "read_answers": 1.0}
 DEFAULT_TURNS = {"sheet": 10, "draft_specs": 60, "make_stem": 200, "read_answers": 40}
 DEFAULT_MINUTES = {"sheet": 10, "draft_specs": 30, "make_stem": 120, "read_answers": 30}
@@ -768,7 +770,8 @@ class Runner:
             "turns": f"Stopped at its turn limit of {self.max_turns(kind)}.",
             "no_result": "The call ended without a result. Its last output is on the stage's "
                          "page.",
-            "could_not_start": "The call could not start: " + o.output_tail,
+            "could_not_start": ("Claude Code refused to start: " + o.failure if o.failure
+                                else "The call could not start: " + o.output_tail),
             "error": "The call ended in an error"
                      + (f" ({o.subtype})" if o.subtype else "") + ".",
         }

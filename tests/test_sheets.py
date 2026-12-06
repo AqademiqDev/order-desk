@@ -353,6 +353,7 @@ def test_an_older_database_gets_the_start_message_column(factory):
     ({"no_structured": True}, "no answer in the required shape"),
     ({"subtype": "error_max_budget_usd"}, "Stopped at its cost cap of USD 1.00"),
     ({"no_output": True}, "no result"),
+    ({"startup_failure": True}, "Claude Code refused to start: sandbox_required_unavailable"),
 ])
 def test_a_failed_reading_waits_for_a_person_and_can_be_read_again(factory, entry, words):
     f = factory

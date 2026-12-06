@@ -356,6 +356,37 @@ def test_the_wrong_mode_is_refused_before_any_call(factory, mode, words):
     assert len(calls_log(f)) == n
 
 
+def test_drafting_specs_needs_make_mode_too(factory):
+    # Catalogue orders only: build mode is the producer's own, for new instruments.
+    f = factory
+    (f.ws / ".factory-mode").write_text("build\n")
+    desk = desk_for(f)
+    oid, _ = desk.create_order(PRODUCER, lobby_order())
+    desk.runner.start_lane(OPERATOR, oid, PROJECT)
+    desk.runner.brief_in_place(PRODUCER, stage_of(desk, oid, "brief_in_place")["id"])
+    desk.runner.drain()
+    st = stage_of(desk, oid, "draft_specs")
+    assert st["status"] == "refused" and "needs 'make'" in st["reason"], st["reason"]
+    assert calls_log(f) == []
+
+
+def test_a_call_claude_refuses_to_start_says_why(factory):
+    f = factory
+    plan(f, draft_specs={"startup_failure": True})
+    desk = desk_for(f)
+    oid, _ = desk.create_order(PRODUCER, lobby_order())
+    desk.runner.start_lane(OPERATOR, oid, PROJECT)
+    desk.runner.brief_in_place(PRODUCER, stage_of(desk, oid, "brief_in_place")["id"])
+    desk.runner.drain()
+    st = stage_of(desk, oid, "draft_specs")
+    assert st["status"] == "needs_person", st["reason"]
+    assert st["reason"].startswith("Claude Code refused to start: sandbox_required_unavailable: "
+                                   "sandbox required but unavailable"), st["reason"]
+    assert "Not trusted" not in st["reason"]
+    (c,) = desk.runner.calls(st["id"])
+    assert c["outcome"] == "could_not_start" and not c["cost_usd"]
+
+
 def test_a_production_folder_is_refused(factory, tmp_path):
     f = factory
     desk = desk_for(f, runner_production_dir=str(f.ws))

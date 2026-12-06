@@ -18,8 +18,10 @@ subtype such as error_max_budget_usd), no_structured, no_output, bad_commit, mis
 no_ticket, wrong_stage, stems (draft: the stem ids to draft), answer (read_sheet: the
 answer to give; default SHEET_ANSWER, a hotel lobby sheet), bad_shape (read_sheet: an answer
 missing its stems), api_key_source (what its start message says signed it in; default
-"none", the claude's own sign-in), plugins (the start message's plugins), memory_paths, and
-no_init (no start message).
+"none", the claude's own sign-in), plugins (the start message's plugins), memory_paths,
+no_init (no start message), and startup_failure (refuse to start as the real one does when
+a sandbox the settings require is missing: no start message, a result with
+startup_failure_reason, nothing spent).
 
 Every call streams its messages (stream-json) like the real one: a start message
 ("system"/"init") first, the result last. It refuses any call with --bare or with an
@@ -222,6 +224,14 @@ def main(argv: list[str]) -> int:
     sess = sessions[sid]
     project, stem = sess["project"], sess["stem"]
 
+    if entry.get("startup_failure"):
+        print(json.dumps({"type": "result", "subtype": "error_during_execution",
+                          "is_error": True, "duration_ms": 0, "num_turns": 0,
+                          "session_id": sid, "total_cost_usd": 0, "permission_denials": [],
+                          "errors": ["sandbox required but unavailable: socat not installed"],
+                          "startup_failure_reason": "sandbox_required_unavailable"}))
+        print("Error: sandbox required but unavailable", file=sys.stderr)
+        return 1
     if not entry.get("no_init"):
         tools = ["Read", "StructuredOutput"] if kind == "read_sheet" else \
             ["Bash", "Edit", "Glob", "Grep", "Read", "Write", "StructuredOutput"]

@@ -216,6 +216,7 @@ class Outcome:
     denials: list = field(default_factory=list)
     output_tail: str = ""
     init: dict | None = None            # the start message's INIT_KEYS (stream-json only)
+    failure: str = ""                   # why claude refused to start, in its own words
 
 
 def parse(stdout: str) -> dict | None:
@@ -309,6 +310,16 @@ def outcome_of(stdout: str, stderr: str, code: int | None) -> Outcome:
     if d is None:
         return Outcome("no_result", code, output_tail=tail, init=init)
     subtype = str(d.get("subtype", ""))
+    if d.get("startup_failure_reason"):
+        # claude refused to start (a sandbox the settings require is missing, say): it never
+        # began, so it is "could_not_start", with its reason in its own words.
+        errors = [str(e) for e in d.get("errors") or [] if e]
+        why = str(d["startup_failure_reason"]) + (": " + errors[0] if errors else "")
+        return Outcome("could_not_start", code, session_id=d.get("session_id"),
+                       cost_reported_usd=_num(d.get("total_cost_usd")),
+                       num_turns=d.get("num_turns") if isinstance(d.get("num_turns"), int)
+                       else None, subtype=subtype, output_tail=tail, init=init,
+                       failure=why[:400])
     structured = d.get("structured_output")
     o = Outcome("ok", code, session_id=d.get("session_id"),
                 cost_reported_usd=_num(d.get("total_cost_usd")),

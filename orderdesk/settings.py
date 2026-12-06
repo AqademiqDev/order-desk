@@ -79,7 +79,9 @@ class Settings:
     # The command that reads spec sheets here, when it is not runner_claude (for example
     # claude on Windows while the factory's sessions run in WSL). Empty: runner_claude.
     runner_sheet_claude: list[str] = field(default_factory=list)
-    runner_key_file: Path | None = None  # outside the repo; the key goes only into the call
+    # Outside the repo; the key goes only into the workshop's calls. The sheet reading takes
+    # no key: it uses this machine's Claude Code sign-in.
+    runner_key_file: Path | None = None
     runner_model: str = ""               # one model, pinned by its full name (decision 7)
     runner_caps_usd: dict = field(default_factory=dict)          # per call, by stage kind
     runner_cap_order_usd: float = 30.0

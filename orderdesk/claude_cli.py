@@ -12,8 +12,11 @@ relies on (Claude Code docs, read 5 Dec 2026):
 - `--max-budget-usd` stops a call at a cap but can overshoot a little; there is no time-out
   flag, so the time limit is kept here.
 
-The API key goes only into the child's environment (through WSLENV in "wsl" mode). It never
-reaches a command line, a log, a page or the database, and it is scrubbed from any text kept.
+The workshop calls' API key goes only into the child's environment (through WSLENV in "wsl"
+mode). It never reaches a command line, a log, a page or the database, and it is scrubbed from
+any text kept. The sheet reading takes no key: it signs in with this machine's Claude Code
+sign-in (the plan), its environment drops every ANTHROPIC_ and CLAUDE variable, and its start
+message is checked for how it signed in and what it loaded.
 Never asks for a mode that skips permission checks.
 """
 
@@ -37,6 +40,20 @@ ALWAYS_DENIED = ["Bash(git push *)", "Bash(git push)", "Bash(sudo *)", "Bash(bas
                  "Bash(npm *)", "Bash(curl *)", "Bash(wget *)", "WebFetch", "WebSearch"]
 # Tools that may stand alone in an allow list. Edit, Write and Bash always name a pattern.
 BARE_OK = {"Read", "Glob", "Grep", "LS"}
+# The sheet reading (checked against `claude --help` of 2.1.258, 6 Dec 2026): safe mode turns off
+# CLAUDE.md, skills, plugins, hooks, MCP servers, custom commands and agents, and auto-memory;
+# only project settings load (the sheet's own folder has none), so the user's settings and
+# hooks don't; no slash commands; no MCP servers from anywhere. Auth stays the normal sign-in.
+ISOLATED = ["--safe-mode", "--setting-sources", "project", "--disable-slash-commands",
+            "--strict-mcp-config"]
+# Kept in an isolated call's environment: where Claude Code keeps its sign-in, and git bash.
+KEEP_ENV = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH"}
+# With --json-schema Claude Code adds this tool of its own; it only hands back the answer.
+SCHEMA_TOOL = "StructuredOutput"
+# From the start message ("system"/"init"), kept with the call.
+INIT_KEYS = ("apiKeySource", "model", "permissionMode", "cwd", "tools", "mcp_servers",
+             "plugins", "skills", "slash_commands", "memory_paths", "output_style",
+             "claude_code_version")
 TAIL_CHARS = 20_000
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
@@ -86,6 +103,9 @@ class Launcher:
     cwd: Path | None = None             # direct: the workshop folder
     distro: str = "Ubuntu"
     wsl_cwd: str = ""                   # wsl: the workshop folder inside WSL
+    # The sheet reading: no ANTHROPIC_ or CLAUDE variable reaches the call (so no key, proxy or
+    # parent session can sign it in), and no key may be given.
+    clean_env: bool = False
 
     def argv(self, args: list[str]) -> list[str]:
         if self.kind == "wsl":
@@ -115,6 +135,11 @@ class Launcher:
     def env(self, key: str | None) -> dict[str, str]:
         env = dict(os.environ)
         env.pop("ANTHROPIC_API_KEY", None)
+        if self.clean_env:
+            if key:
+                raise CallError("A call on this machine's Claude sign-in takes no key.")
+            return {k: v for k, v in env.items() if k.upper() in KEEP_ENV
+                    or not k.upper().startswith(("ANTHROPIC_", "CLAUDE"))}
         if key:
             env["ANTHROPIC_API_KEY"] = key
             if self.kind == "wsl":
@@ -136,9 +161,10 @@ class Call:
     time_limit_s: float
     session_id: str | None = None       # a new session with this id
     resume: str | None = None           # or carry on this session
-    # The sheet reading only: no CLAUDE.md, hooks, plugins, memory or MCP servers, and the key
-    # alone signs in (--bare); and only these tools exist at all (--tools).
-    bare: bool = False
+    # The sheet reading only: Claude Code's safe mode and no user settings (ISOLATED), its
+    # messages streamed so the start message can be checked; and only these tools exist at all
+    # (--tools).
+    isolated: bool = False
     tools: list[str] | None = None
 
 
@@ -155,7 +181,8 @@ def build_args(call: Call, launcher: Launcher) -> list[str]:
     sid = call.resume or call.session_id
     if not UUID.match(sid or ""):
         raise CallError("A session id must be a UUID.")
-    args = ["-p", call.prompt, "--output-format", "json",
+    fmt = ["stream-json", "--verbose"] if call.isolated else ["json"]
+    args = ["-p", call.prompt, "--output-format", *fmt,
             "--json-schema", json.dumps(call.schema, separators=(",", ":")),
             "--permission-mode", PERMISSION_MODE,
             "--allowedTools", ",".join(call.allowed),
@@ -164,8 +191,8 @@ def build_args(call: Call, launcher: Launcher) -> list[str]:
             "--max-turns", str(int(call.max_turns)),
             "--model", call.model,
             "--append-system-prompt-file", launcher.path_arg(call.instructions)]
-    if call.bare:
-        args += ["--bare", "--strict-mcp-config"]
+    if call.isolated:
+        args += ISOLATED
     if call.tools is not None:
         if not call.tools or set(call.tools) - BARE_OK:
             raise CallError("--tools here may only name read tools.")
@@ -194,6 +221,7 @@ class Outcome:
     structured: dict | None = None
     denials: list = field(default_factory=list)
     output_tail: str = ""
+    init: dict | None = None            # the start message's INIT_KEYS (stream-json only)
 
 
 def parse(stdout: str) -> dict | None:
@@ -216,12 +244,50 @@ def parse(stdout: str) -> dict | None:
         return None
 
 
+def parse_init(stdout: str) -> dict | None:
+    """The start message of a stream-json run: how it signed in and what it loaded."""
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("type") == "system" and d.get("subtype") == "init":
+            return {k: d.get(k) for k in INIT_KEYS}
+    return None
+
+
+def check_init(init: dict | None, tools: list[str]) -> list[str]:
+    """What is wrong with an isolated call's start message, in plain words."""
+    if init is None:
+        return ["Its start message was not seen, so how it signed in and what it loaded "
+                "can't be checked."]
+    errs = []
+    if init.get("apiKeySource") != "none":
+        errs.append(f"It signed in with {init.get('apiKeySource')!r}, not this machine's "
+                    "Claude sign-in.")
+    have = set(init.get("tools") or [])
+    if not set(tools) <= have or have - set(tools) - {SCHEMA_TOOL}:
+        errs.append(f"It had the tools {init.get('tools')}, not only {tools}.")
+    if init.get("permissionMode") != PERMISSION_MODE:
+        errs.append(f"It ran in permission mode {init.get('permissionMode')!r}.")
+    for k, what in (("mcp_servers", "MCP servers"), ("plugins", "plugins"),
+                    ("skills", "skills"), ("slash_commands", "slash commands"),
+                    ("memory_paths", "memory")):
+        if init.get(k):
+            errs.append(f"It loaded {what}: {init.get(k)}.")
+    return errs
+
+
 def outcome_of(stdout: str, stderr: str, code: int | None, key: str | None) -> Outcome:
     tail = scrub((stdout[-TAIL_CHARS // 2:] + ("\n--- stderr ---\n" + stderr[-TAIL_CHARS // 2:]
                                               if stderr.strip() else "")), key)
+    init = parse_init(stdout)
     d = parse(stdout)
     if d is None:
-        return Outcome("no_result", code, output_tail=tail)
+        return Outcome("no_result", code, output_tail=tail, init=init)
     subtype = str(d.get("subtype", ""))
     structured = d.get("structured_output")
     o = Outcome("ok", code, session_id=d.get("session_id"),
@@ -229,7 +295,7 @@ def outcome_of(stdout: str, stderr: str, code: int | None, key: str | None) -> O
                 num_turns=d.get("num_turns") if isinstance(d.get("num_turns"), int) else None,
                 subtype=subtype, result_text=scrub(str(d.get("result", "") or ""), key),
                 structured=structured if isinstance(structured, dict) else None,
-                denials=d.get("permission_denials") or [], output_tail=tail)
+                denials=d.get("permission_denials") or [], output_tail=tail, init=init)
     if "budget" in subtype:
         o.outcome = "budget"
     elif "max_turns" in subtype:

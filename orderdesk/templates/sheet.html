@@ -94,6 +94,6 @@
   {% endfor %}
 </table>
 </div>
-{% for c in calls %}{% if loop.last %}<p class="dim" style="font-size:13px">Model {{ c.model }}{% if c.claude_version %}, Claude Code {{ c.claude_version }}{% endif %}. The cost is the call's own estimate (total_cost_usd), not the bill.</p>{% endif %}{% endfor %}
+{% for c in calls %}{% if loop.last %}<p class="dim" style="font-size:13px">Model {{ c.model }}{% if c.claude_version %}, Claude Code {{ c.claude_version }}{% endif %}.{% if c.init %} Signed in with {{ "this machine's Claude sign-in, no key" if c.init.apiKeySource == 'none' else c.init.apiKeySource }}; tools: {{ (c.init.tools or [])|join(', ') }}; {{ 'nothing else loaded' if not (c.init.mcp_servers or c.init.plugins or c.init.skills or c.init.slash_commands or c.init.memory_paths) else 'more loaded than it should' }}.{% endif %} The cost is the call's own estimate (total_cost_usd), not the bill; the caps count it.</p>{% endif %}{% endfor %}
 {% endif %}
 {% endblock %}

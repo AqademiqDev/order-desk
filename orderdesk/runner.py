@@ -275,6 +275,7 @@ class Runner:
         with self.db.conn() as c:
             c.executescript(RUNNER_SCHEMA)
             c.executescript(sh.SHEETS_SCHEMA)
+            sh.migrate(c)
         self.sheets = sh.SheetReader(self)
         self._recover()
 
@@ -296,16 +297,17 @@ class Runner:
     def sheet_launcher(self, folder: Path) -> cc.Launcher | None:
         """A sheet is read in its own folder on this machine, never in the workshop: through
         WSL with the factory's claude, or here with runner_sheet_claude (or runner_claude in
-        "direct" mode)."""
+        "direct" mode). Either way it signs in with that claude's own Claude Code sign-in, and
+        no ANTHROPIC_ or CLAUDE variable reaches it."""
         if self.s.runner == "wsl" and not self.s.runner_sheet_claude:
             where = cc.to_wsl(folder, self.s.runner_wsl_distro)
             if where is None:
                 raise RunnerError(f"{folder} can't be reached from WSL.")
             return cc.Launcher("wsl", list(self.s.runner_claude),
-                               distro=self.s.runner_wsl_distro, wsl_cwd=where)
+                               distro=self.s.runner_wsl_distro, wsl_cwd=where, clean_env=True)
         if self.on:
             return cc.Launcher("direct", list(self.s.runner_sheet_claude or self.s.runner_claude),
-                               cwd=folder)
+                               cwd=folder, clean_env=True)
         return None
 
     def workshop(self) -> Workshop:

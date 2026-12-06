@@ -3,8 +3,11 @@
 The person drops the sheet on New order. Order Desk keeps it under data/sheets/<n>/ with its
 SHA-256, and one `claude -p` call reads it:
 
-- in that folder, with --bare (no CLAUDE.md, hooks, plugins, memory or MCP servers; the key
-  alone signs in) and --tools Read, so reading is all the call can do;
+- in that folder, signed in with this machine's Claude Code sign-in (the plan, no API key),
+  in Claude Code's safe mode with only project settings, no slash commands and no MCP servers
+  (so no CLAUDE.md, hooks, plugins, skills, memory or user settings load), and --tools Read,
+  so reading is all the call can do. Its start message is checked: a call that signed in some
+  other way or loaded any of those waits for a person;
 - answering in a fixed shape (--json-schema): the order's fields, each with the sheet's own
   words and page, the sheet's stems as it lists them, the client's rules, and every question
   the sheet leaves open with a suggested answer.
@@ -71,9 +74,19 @@ CREATE TABLE IF NOT EXISTS sheet_calls (
     outcome TEXT,
     denials_json TEXT NOT NULL DEFAULT '[]',
     output_tail TEXT NOT NULL DEFAULT '',
-    pid INTEGER
+    pid INTEGER,
+    init_json TEXT                      -- the call's start message: sign-in, tools, what loaded
 );
 """
+# Columns added after a database was first made.
+SHEETS_MIGRATIONS = [("sheet_calls", "init_json", "TEXT")]
+
+
+def migrate(c) -> None:
+    for table, column, decl in SHEETS_MIGRATIONS:
+        have = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+        if column not in have:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
 # What a sheet may be. Stored under a fixed ASCII name: the uploaded name (often the client's)
 # stays in the database and never reaches the call.
@@ -623,7 +636,8 @@ class SheetReader:
         return d
 
     def calls(self, sid: int) -> list[dict]:
-        return [{**dict(r), "denials": json.loads(r["denials_json"] or "[]")}
+        return [{**dict(r), "denials": json.loads(r["denials_json"] or "[]"),
+                 "init": json.loads(r["init_json"]) if r["init_json"] else None}
                 for r in self.db.all("SELECT * FROM sheet_calls WHERE sheet_id=? ORDER BY id",
                                      sid)]
 
@@ -717,10 +731,7 @@ class SheetReader:
         errs = []
         if not self.s.runner_model:
             errs.append("No model is set (runner_model).")
-        try:
-            r.key()
-        except Exception as e:  # RunnerError, in plain words
-            errs.append(str(e))
+        # No key: the reading signs in with this machine's Claude Code sign-in.
         cap, sd = r.cap("sheet"), r.spent_today()
         if sd + cap > self.s.runner_cap_day_usd + 1e-9:
             errs.append(f"This call's cap of USD {cap:.2f} could take today to USD "
@@ -754,14 +765,13 @@ class SheetReader:
         sid = sh["id"]
         folder = self.folder(sid)
         launcher = self.r.sheet_launcher(folder)
-        key = self.r.key()
         session = str(uuid.uuid4())
         call = cc.Call(prompt=PROMPT.format(name=sh["read_as"]), allowed=["Read"],
                        schema=answer_schema(), model=self.s.runner_model,
                        max_budget_usd=self.r.cap("sheet"), max_turns=self.r.max_turns("sheet"),
                        instructions=self.r._instructions("read_sheet", common=False),
                        time_limit_s=self.r.time_limit_s("sheet"), session_id=session,
-                       bare=True, tools=["Read"])
+                       isolated=True, tools=["Read"])
         version = cc.version(launcher)
         with self.db.conn() as c:
             cur = c.execute(
@@ -776,21 +786,29 @@ class SheetReader:
             self.db.run("UPDATE sheet_calls SET pid=? WHERE id=?", pid, call_id)
 
         try:
-            o = cc.run(call, launcher, key, grace_s=self.s.runner_stop_grace_s,
+            o = cc.run(call, launcher, None, grace_s=self.s.runner_stop_grace_s,
                        on_start=started, stop=self.r._stop)
         except cc.CallError as e:
-            o = cc.Outcome("could_not_start", output_tail=cc.scrub(str(e), key))
+            o = cc.Outcome("could_not_start", output_tail=str(e))
         if o.outcome == "stopped":
             o.outcome = "interrupted"
         status, reason, answer = self._judge(o)
+        if o.outcome != "could_not_start":
+            wrong = cc.check_init(o.init, ["Read"])
+            if wrong:
+                status = "needs_person"
+                reason = ("Not trusted, the call was not sealed as it should be: "
+                          + " ".join(wrong) + (" " + reason if reason else ""))
         if o.session_id and o.session_id != session:
             status = "needs_person"
             reason = (reason + " " if reason else "") + (
                 f"The call reported session {o.session_id}, not {session}.")
         self.db.run("UPDATE sheet_calls SET finished_at=?, cost_reported_usd=?, cost_usd=?,"
-                    " num_turns=?, outcome=?, denials_json=?, output_tail=? WHERE id=?",
+                    " num_turns=?, outcome=?, denials_json=?, output_tail=?, init_json=?"
+                    " WHERE id=?",
                     now(), o.cost_reported_usd, o.cost_reported_usd, o.num_turns, o.outcome,
-                    cc.scrub(json.dumps(o.denials), key), o.output_tail, call_id)
+                    json.dumps(o.denials), o.output_tail,
+                    json.dumps(o.init) if o.init is not None else None, call_id)
         cols = {"answer_json": json.dumps(answer)} if answer is not None else {}
         self._set(sid, status, reason, **cols)
         self.db.event("runner", f"sheet {status}", None, sheet=sid, outcome=o.outcome,

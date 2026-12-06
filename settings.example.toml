@@ -94,8 +94,10 @@ runner = "off"
 # Spec sheets are read on this machine, in data/sheets/<n>/ (never in the workshop). In "wsl"
 # mode that goes through WSL with runner_claude; to read them with claude on Windows instead:
 # runner_sheet_claude = ["C:/Users/<you>/AppData/Local/Microsoft/WinGet/Links/claude.exe"]
-# A text file OUTSIDE the repo holding the Anthropic API key alone on its first line. The key
-# goes only into each call's environment; it is never written or shown.
+# The sheet reading signs in with that claude's own Claude Code sign-in (the plan): no key, and
+# no ANTHROPIC_ or CLAUDE variable reaches it. Sign in once with `claude` in a terminal.
+# A text file OUTSIDE the repo holding the Anthropic API key alone on its first line, for the
+# workshop's calls. The key goes only into each call's environment; it is never written or shown.
 # runner_key_file = "C:/Users/<you>/.orderdesk/anthropic-api-key.txt"
 # One model, by its full name, recorded with every call.
 # runner_model = "<full model name>"

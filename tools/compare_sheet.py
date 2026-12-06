@@ -22,6 +22,15 @@ from orderdesk import sheets as sh  # noqa: E402
 from orderdesk.settings import load  # noqa: E402
 
 
+def signed_in(c) -> str:
+    keys = c.keys() if hasattr(c, "keys") else []
+    init = json.loads(c["init_json"]) if "init_json" in keys and c["init_json"] else None
+    if init is None:
+        return "not known"
+    src = init.get("apiKeySource")
+    return "machine sign-in (no key)" if src == "none" else str(src)
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sheet", type=int, required=True)
@@ -47,10 +56,10 @@ def main(argv: list[str]) -> int:
             for r in rows]
     same = sum(r["same"] for r in rows)
     out += ["", f"{same} of {len(rows)} rows the same, {len(rows) - same} different.", "",
-            "| Call | Session | Model | Claude Code | Cap USD | Cost USD (reported) | Turns |"
-            " Outcome |", "|---|---|---|---|---|---|---|---|"]
+            "| Call | Session | Model | Claude Code | Signed in with | Cap USD |"
+            " Cost USD (reported) | Turns | Outcome |", "|---|---|---|---|---|---|---|---|---|"]
     out += [f"| {c['id']} | {c['session_id']} | {c['model']} | {c['claude_version']} | "
-            f"{c['cap_usd']:.2f} | "
+            f"{signed_in(c)} | {c['cap_usd']:.2f} | "
             f"{'' if c['cost_reported_usd'] is None else format(c['cost_reported_usd'], '.4f')}"
             f" | {c['num_turns'] if c['num_turns'] is not None else ''} | {c['outcome']} |"
             for c in calls]

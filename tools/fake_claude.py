@@ -17,7 +17,14 @@ Entry keys: status, cost (USD, default 0.25), sleep (s), denials (n), subtype (a
 subtype such as error_max_budget_usd), no_structured, no_output, bad_commit, missing_file,
 no_ticket, wrong_stage, stems (draft: the stem ids to draft), echo_key (prints the key on
 stderr, to test that it is scrubbed), answer (read_sheet: the answer to give; default
-SHEET_ANSWER, a hotel lobby sheet), bad_shape (read_sheet: an answer missing its stems).
+SHEET_ANSWER, a hotel lobby sheet), bad_shape (read_sheet: an answer missing its stems),
+api_key_source (read_sheet: what its start message says signed it in; default "none", the
+machine's sign-in), no_init (read_sheet: no start message).
+
+A sheet reading streams its messages (stream-json) like the real one: a start message
+("system"/"init") first, the result last. It refuses a reading that isn't sealed: --bare,
+no safe mode, settings other than project's, slash commands on, MCP servers allowed, tools
+other than Read, or any ANTHROPIC_ or CLAUDE variable in its environment.
 
 Environment: FAKE_CLAUDE_STATE (a folder for its sessions and call log), FAKE_CLAUDE_PLAN,
 FAKE_TICKETS_DIR and FAKE_ANSWERS_DIR (the listening folders).
@@ -44,8 +51,10 @@ UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 FLAGS_WITH_VALUE = {"-p", "--output-format", "--json-schema", "--permission-mode",
                     "--allowedTools", "--disallowedTools", "--max-budget-usd", "--max-turns",
                     "--model", "--append-system-prompt-file", "--session-id", "--resume",
-                    "--tools"}
-BOOL_FLAGS = {"--bare", "--strict-mcp-config"}
+                    "--tools", "--setting-sources"}
+BOOL_FLAGS = {"--bare", "--strict-mcp-config", "--safe-mode", "--disable-slash-commands",
+              "--verbose"}
+KEEP_ENV = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH"}
 
 
 def sourced(value, quote="", page=1):
@@ -141,8 +150,6 @@ def main(argv: list[str]) -> int:
                  "--allowedTools", "--append-system-prompt-file"):
         if need not in opts:
             return fail(f"{need} is missing")
-    if opts.get("--output-format") != "json":
-        return fail("output format is not json")
     if float(opts["--max-budget-usd"]) <= 0:
         return fail("no cost cap")
     if bare:
@@ -159,13 +166,27 @@ def main(argv: list[str]) -> int:
 
     kind = Path(opts["--append-system-prompt-file"]).stem
     if kind == "read_sheet":
-        # The sheet reading: only reading, in a folder of its own with no CLAUDE.md.
-        if not opts.get("--bare") or not opts.get("--strict-mcp-config"):
-            return fail("a sheet is read with --bare and --strict-mcp-config")
+        # The sheet reading: only reading, sealed, on the machine's sign-in, in a folder of its
+        # own with no CLAUDE.md.
+        if opts.get("--output-format") != "stream-json" or not opts.get("--verbose"):
+            return fail("a sheet reading streams its messages (stream-json, --verbose)")
+        if opts.get("--bare"):
+            return fail("a sheet reading uses the machine's sign-in, not --bare")
+        for need in ("--safe-mode", "--disable-slash-commands", "--strict-mcp-config"):
+            if not opts.get(need):
+                return fail(f"a sheet reading needs {need}")
+        if opts.get("--setting-sources") != "project":
+            return fail("a sheet reading loads project settings only")
+        leaks = sorted(k for k in os.environ if k.upper() not in KEEP_ENV
+                       and k.upper().startswith(("ANTHROPIC_", "CLAUDE")))
+        if leaks:
+            return fail(f"these reached a sheet reading's environment: {leaks}")
         if opts.get("--tools") != "Read" or opts.get("--allowedTools") != "Read":
             return fail("a sheet reading may only Read")
         if Path("CLAUDE.md").exists():
             return fail("the sheet's folder holds a CLAUDE.md")
+    elif opts.get("--output-format") != "json":
+        return fail("output format is not json")
         m = re.search(r"spec sheet (\S+) in this folder", opts["-p"])
         if not m or not Path(m.group(1)).is_file():
             return fail("the sheet named in the prompt is not in this folder")
@@ -229,6 +250,15 @@ def main(argv: list[str]) -> int:
                                       for i in range(int(entry.get("denials", 0)))]}
         if not entry.get("no_structured") and subtype == "success":
             out["structured_output"] = answer
+        if not entry.get("no_init"):
+            print(json.dumps({"type": "system", "subtype": "init", "cwd": os.getcwd(),
+                              "session_id": sid, "tools": ["Read", "StructuredOutput"],
+                              "mcp_servers": [],
+                              "model": opts["--model"], "permissionMode": "dontAsk",
+                              "slash_commands": [], "apiKeySource":
+                              entry.get("api_key_source", "none"), "plugins": [],
+                              "skills": [], "memory_paths": None,
+                              "claude_code_version": "2.0.0"}))
         print(json.dumps(out))
         return 0 if subtype == "success" else 1
 

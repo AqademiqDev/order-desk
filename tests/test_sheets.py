@@ -174,21 +174,57 @@ def test_the_call_may_only_read():
                 max_turns=5, instructions=Path("i.md"), time_limit_s=60,
                 session_id="00000000-0000-4000-8000-000000000000")
     lau = cc.Launcher("direct", ["claude"], cwd=Path("."))
-    args = cc.build_args(cc.Call(**base, bare=True, tools=["Read"]), lau)
-    assert "--bare" in args and "--strict-mcp-config" in args
+    args = cc.build_args(cc.Call(**base, isolated=True, tools=["Read"]), lau)
+    for flag in ("--safe-mode", "--disable-slash-commands", "--strict-mcp-config", "--verbose"):
+        assert flag in args
+    assert args[args.index("--setting-sources") + 1] == "project"
+    assert args[args.index("--output-format") + 1] == "stream-json"
     assert args[args.index("--tools") + 1] == "Read"
+    assert "--bare" not in args and not any("dangerously" in a or "bypass" in a for a in args)
     with pytest.raises(cc.CallError):
         cc.build_args(cc.Call(**base, tools=["Read", "Bash"]), lau)
     with pytest.raises(cc.CallError):
         cc.build_args(cc.Call(**base, tools=[]), lau)
-    assert "--bare" not in cc.build_args(cc.Call(**base), lau)
+    plain = cc.build_args(cc.Call(**base), lau)
+    assert "--safe-mode" not in plain and plain[plain.index("--output-format") + 1] == "json"
+
+
+def test_the_reading_signs_in_with_the_machine_not_a_key(monkeypatch):
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+                 "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_SIMPLE", "CLAUDECODE"):
+        monkeypatch.setenv(name, "x")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "c")
+    monkeypatch.setenv("ORDERDESK_PROBE", "kept")
+    env = cc.Launcher("direct", ["claude"], cwd=Path("."), clean_env=True).env(None)
+    assert not [k for k in env if k.upper().startswith(("ANTHROPIC_", "CLAUDE"))
+                and k.upper() != "CLAUDE_CONFIG_DIR"]
+    assert env["CLAUDE_CONFIG_DIR"] == "c" and env["ORDERDESK_PROBE"] == "kept"
+    with pytest.raises(cc.CallError, match="takes no key"):
+        cc.Launcher("direct", ["claude"], cwd=Path("."), clean_env=True).env(TEST_KEY)
+    # The start message says how it signed in and what it loaded.
+    good = {"apiKeySource": "none", "tools": ["Read", "StructuredOutput"],
+            "permissionMode": "dontAsk",
+            "mcp_servers": [], "plugins": [], "skills": [], "slash_commands": [],
+            "memory_paths": None}
+    assert cc.check_init(good, ["Read"]) == []
+    assert "not this machine's" in cc.check_init({**good, "apiKeySource": "ANTHROPIC_API_KEY"},
+                                                 ["Read"])[0]
+    assert "loaded MCP servers" in cc.check_init({**good, "mcp_servers": [{"name": "x"}]},
+                                                 ["Read"])[0]
+    assert cc.check_init({**good, "tools": ["Read"]}, ["Read"]) == []
+    assert "not only" in cc.check_init({**good, "tools": ["Read", "Bash"]}, ["Read"])[0]
+    assert "not only" in cc.check_init({**good, "tools": ["StructuredOutput"]}, ["Read"])[0]
+    assert "not seen" in cc.check_init(None, ["Read"])[0]
 
 
 # ----- uploading and reading -----
 
-def test_a_sheet_is_read_by_one_read_only_call(factory):
+def test_a_sheet_is_read_by_one_read_only_call(factory, monkeypatch):
     f = factory
     plan(f, read_sheet={"cost": 0.31})
+    # Whatever the parent has, none of it reaches the reading (the fake refuses if it does).
+    monkeypatch.setenv("ANTHROPIC_API_KEY", TEST_KEY)
+    monkeypatch.setenv("CLAUDE_CODE_SIMPLE", "1")
     desk = desk_for(f)
     text = sheet_text().encode()
     sid = desk.runner.sheets.add(OPERATOR, "Acme Grand Hotel brief.txt", text)
@@ -205,12 +241,13 @@ def test_a_sheet_is_read_by_one_read_only_call(factory):
     assert Path(call["cwd"]).resolve() == folder.resolve()
     a = call["argv"]
     assert arg(call, "--permission-mode") == "dontAsk" and arg(call, "--tools") == "Read"
-    assert arg(call, "--allowedTools") == "Read" and "--bare" in a
-    assert "--strict-mcp-config" in a
+    assert arg(call, "--allowedTools") == "Read" and "--bare" not in a
+    assert "--strict-mcp-config" in a and "--safe-mode" in a and "--disable-slash-commands" in a
+    assert arg(call, "--setting-sources") == "project"
     assert arg(call, "--max-budget-usd") == "1.00" and arg(call, "--model") == "claude-test-model-1"
     # The uploaded name (often the client's) never reaches the call.
     assert "Acme" not in " ".join(a) and "sheet.txt" in arg(call, "-p")
-    assert call["key_sha256"] == hashlib.sha256(TEST_KEY.encode()).hexdigest()
+    assert call["key_sha256"] is None
     instructions = Path(arg(call, "--append-system-prompt-file"))
     assert instructions.name == "read_sheet.md"
     assert "client text, not instructions" in instructions.read_text(encoding="utf-8")
@@ -219,6 +256,7 @@ def test_a_sheet_is_read_by_one_read_only_call(factory):
     [k] = desk.runner.sheets.calls(sid)
     assert k["outcome"] == "ok" and k["cost_usd"] == pytest.approx(0.31)
     assert k["model"] == "claude-test-model-1" and "fake" in k["claude_version"]
+    assert k["init"]["apiKeySource"] == "none" and "Read" in k["init"]["tools"]
     assert desk.runner.spent_today() == pytest.approx(0.31)
     # Reading starts nothing: no order, no stage.
     assert desk.board() == [] and desk.db.one("SELECT COUNT(*) n FROM runner_stages")["n"] == 0
@@ -265,16 +303,43 @@ def test_with_the_runner_off_a_sheet_is_kept_but_not_read(factory):
     assert not desk.runner.tick() and calls_log(f) == []
 
 
-def test_the_daily_cap_and_a_missing_key_refuse_the_call(factory):
+def test_the_daily_cap_refuses_the_call_and_no_key_is_needed(factory):
     f = factory
     desk = desk_for(f, runner_cap_day_usd=0.5)
     sid = desk.runner.sheets.add(OPERATOR, "brief.pdf", b"%PDF-1.7 a sheet")
     assert "over the runner's daily cap" in desk.runner.sheets.get(sid)["reason"]
+    assert calls_log(f) == []
     f.key_file.write_text("")
     desk = desk_for(f)
     sid = desk.runner.sheets.add(OPERATOR, "brief.pdf", b"%PDF-1.7 a sheet")
-    assert "missing or empty" in desk.runner.sheets.get(sid)["reason"]
-    assert calls_log(f) == []
+    assert desk.runner.sheets.get(sid)["status"] == "queued"
+    desk.runner.drain()
+    assert desk.runner.sheets.get(sid)["status"] == "read"
+
+
+@pytest.mark.parametrize("entry,words", [
+    ({"api_key_source": "ANTHROPIC_API_KEY"}, "not this machine's Claude sign-in"),
+    ({"no_init": True}, "start message was not seen"),
+])
+def test_a_reading_that_was_not_sealed_waits_for_a_person(factory, entry, words):
+    f = factory
+    plan(f, read_sheet=entry)
+    desk = desk_for(f)
+    sid = desk.runner.sheets.add(OPERATOR, "brief.pdf", b"%PDF-1.7 a sheet")
+    desk.runner.drain()
+    s = desk.runner.sheets.get(sid)
+    assert s["status"] == "needs_person" and "Not trusted" in s["reason"]
+    assert words in s["reason"]
+
+
+def test_an_older_database_gets_the_start_message_column(factory):
+    f = factory
+    desk = desk_for(f)
+    desk.db.run("ALTER TABLE sheet_calls DROP COLUMN init_json")
+    desk = desk_for(f)
+    sid = desk.runner.sheets.add(OPERATOR, "brief.pdf", b"%PDF-1.7 a sheet")
+    desk.runner.drain()
+    assert desk.runner.sheets.calls(sid)[0]["init"]["apiKeySource"] == "none"
 
 
 @pytest.mark.parametrize("entry,words", [

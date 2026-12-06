@@ -20,8 +20,9 @@ Still to come:
 - step 2's last check: one catalogue order in one sitting on the producer's laptop, with a
   real workshop session, the splitter on port 8000 and the engine build beside Order Desk;
 - step 3, the runner (`../step-3-plan.md`). Stop 1 (the runner core) and stop 2 (reading a
-  spec sheet) are built and tested against a fake `claude` only; no real Claude call has been
-  made yet. Stop 2's real call on the hotel lobby brief, and stops 3 and 4, are to come.
+  spec sheet) are built and tested against a fake `claude`. One real sheet reading was made on
+  6 Dec 2026, on a made-up test sheet, signed in with this machine's Claude Code sign-in. Stop
+  2's done check on the hotel lobby brief, and stops 3 and 4, are to come.
 
 ## Run it
 
@@ -174,9 +175,9 @@ was running is "interrupted" and waits for the producer to press Resume or Start
 nothing runs again on its own. On Windows a call ends when Order Desk ends. The runner holds
 the laptop awake while it has work, and can be paused from the Orders screen.
 
-The API key file sits outside the repo; the key goes only into the call's environment (through
-`WSLENV` into WSL) and is scrubbed from any output kept. Costs shown are Claude Code's
-estimates, not the bill.
+The API key file sits outside the repo; the key goes only into the workshop calls' environment
+(through `WSLENV` into WSL) and is scrubbed from any output kept. The sheet reading uses no key
+(below). Costs shown are Claude Code's estimates, not the bill.
 
 ### Reading a spec sheet (step 3, stop 2)
 
@@ -185,8 +186,19 @@ under `data/sheets/<n>/` as `sheet.pdf`, `sheet.docx` or `sheet.txt` with its SH
 uploaded name, often the client's, stays in the database), and the runner reads it with one
 call:
 
-- in that folder, with `--bare` (no `CLAUDE.md`, hooks, plugins, memory or MCP servers; the
-  key alone signs in) and `--tools Read`, in `dontAsk` mode: reading is all it can do;
+- in that folder, with `--tools Read` and `--allowedTools Read`, in `dontAsk` mode: reading
+  is all it can do;
+- signed in with this machine's Claude Code sign-in (the plan), not an API key: no
+  `ANTHROPIC_` or `CLAUDE` variable from Order Desk's own environment reaches the call, so no
+  key, proxy or parent session can sign it in;
+- sealed with `--safe-mode --setting-sources project --disable-slash-commands
+  --strict-mcp-config`: no `CLAUDE.md` (not even `D:\prism-engine\CLAUDE.md` above the
+  folder), auto-memory, hooks, plugins, skills, MCP servers, or user and local settings. The
+  folder has no `.claude` of its own. Checked on Claude Code 2.1.258 against its debug log and
+  session record, 6 Dec 2026;
+- streaming its messages (`stream-json`), so its start message is kept with the call and
+  checked: a call that signed in some other way, had other tools, or loaded any of the above
+  waits for a person, marked "not trusted";
 - capped at USD 1 (`runner_caps_usd.sheet`), counted against the day's cap and, once
   started, the order's;
 - answering in a fixed shape: each value with the sheet's own words and page, the sheet's

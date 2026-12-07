@@ -103,7 +103,8 @@ runner = "off"
 # One model, by its full name, for every runner call, recorded with every call (decision 7).
 # runner_model = "claude-opus-5-5"
 # Caps in USD. A call is refused when its own cap could take the order or the day past theirs.
-# Starting numbers, to be replaced by the ones measured at step 3, stop 3.
+# Kept after the test bench's real calls (7 Dec 2026, docs/runner-allow-lists.md): a stem
+# with its generator already there cost USD 0.78 to make and 0.73 to read its answers.
 runner_caps_usd = { sheet = 1.0, draft_specs = 2.0, make_stem = 3.0, read_answers = 1.0 }
 runner_cap_order_usd = 30.0
 runner_cap_day_usd = 40.0

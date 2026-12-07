@@ -195,6 +195,7 @@ Every call:
   beside the stem's QC reports) and `docs/STATUS.md`. A call the producer resumes is told
   that what was refused before may be allowed now, so it tries once more. The refusals behind
   these lists, and the lists for the producer's review, are in `docs/runner-allow-lists.md`;
+  his overnight run (stop 4, with step 2's last check) is `docs/stop-4-overnight-run.md`;
 - streams its messages (`stream-json`); its start message is kept with the call and checked:
   signed in with no key, `dontAsk`, only the stage tools, no MCP servers, skills, commands or
   memory, no plugin but those built into Claude Code. The start message does not list

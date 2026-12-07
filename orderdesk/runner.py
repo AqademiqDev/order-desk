@@ -112,7 +112,11 @@ def ticket_rules(tickets: str, project: str) -> list[str]:
     # all (it says so in its debug log, 2.1.337).
     return [f"Edit({r}/.tmp-*/**)",
             f"Bash(df -k {t})", f"Bash(mkdir -p {t}/.tmp-*)",
+            # sha256sum on the ticket's copies was refused under "sha256sum *" alone (7 Dec
+            # 2026). The next call had these two rules and --add-dir for both folders, and
+            # passed; which of the two was needed is not known, so both stay.
             f"Bash(cp renders/{project}/* {t}/.tmp-*)", "Bash(sha256sum *)",
+            f"Bash(sha256sum {t}/.tmp-*)", f"Bash(sha256sum {t}/*)",
             f"Bash(du -sb {t}/.tmp-*)", f"Bash(mv {t}/.tmp-* {t}/*)"]
 
 
@@ -138,8 +142,9 @@ def ticket_note(tickets: str, answers: str) -> str:
   7. Last: `mv {t}/.tmp-<ticket_id> {t}/<ticket_id>`
 - The ticket is outside the workshop: put its id in `tickets`, and do not list its files in
   `files`.
-- To read answers: `{a}/<ticket_id>.json` with the Read tool, and `sha256sum` to check the
-  hashes in it.
+- To read answers: `{a}/<ticket_id>.json` with the Read tool only (never a command: the
+  answers folder is not a working folder here). Check the hashes it names with `sha256sum` on
+  the ticket's own files, in the tickets folder.
 """
 DEFAULT_CAPS = {"sheet": 1.0, "draft_specs": 2.0, "make_stem": 3.0, "read_answers": 1.0}
 DEFAULT_TURNS = {"sheet": 10, "draft_specs": 60, "make_stem": 200, "read_answers": 40}
@@ -170,7 +175,9 @@ WAITING_ON_PERSON = RETRYABLE | {"waiting_person"}
 RESULT_STATUSES = ("done", "needs_ear", "needs_person", "blocked", "spec_issue", "failed",
                    "change")
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
-NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")   # a project or stem id: a folder name
+NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")   # a project id: a folder name
+# A stem id: the factory's own are upper case (LNG_Z1_R1_pad), so case is kept.
+STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 INSTRUCTIONS = Path(__file__).parent / "runner_instructions"
 APP_DIR = Path(__file__).resolve().parent
@@ -542,7 +549,7 @@ class Runner:
         stem_ids = [s for s in dict.fromkeys(x.strip() for x in stem_ids) if s]
         if not stem_ids:
             raise RunnerError("Tick at least one stem to make.")
-        bad = [s for s in stem_ids if not NAME.match(s) or s not in in_place]
+        bad = [s for s in stem_ids if not STEM.match(s) or s not in in_place]
         if bad:
             raise RunnerError("Not in projects/" + lane["project"] + "/stems/: "
                               + ", ".join(bad) + ".")
@@ -699,7 +706,7 @@ class Runner:
         if k == "draft_specs":
             return (f"Workflow G, steps 2 and 3, for project {project}: read the brief in "
                     f"projects/{project}/brief/, draft drafts/{project}/, and run the spec "
-                    f"check on drafts/{project}. Do not change projects/.")
+                    f"check on drafts/{project}. Do not change projects/." + self._again(st))
         if k == "make_stem":
             p = (f"Workflow C, steps 1 to 8, for project {project}, stem {st['stem_id']}. "
                  "Then write one Order picks ticket for the variants and stop.")
@@ -707,8 +714,19 @@ class Runner:
                 p += (f" This is round {st['round']}: the answers to ticket {st['ticket_id']} "
                       "ask for a change. Read them first, as LISTENING_TICKETS.md section 6 "
                       "says.")
-            return p
+            return p + self._again(st)
         return f"answers ready: {st['ticket_id']}"
+
+    @staticmethod
+    def _again(st: dict) -> str:
+        """A person pressed Resume: what was refused before may be allowed now. Without this a
+        resumed session does not try again (draft specs, 7 Dec 2026: no commit, as the commit
+        had been refused the day before)."""
+        if not (st.get("resume_next") and st.get("session_id")):
+            return ""
+        return (" This call resumes the session after a person looked at it. Order Desk may "
+                "allow more now: if a step was refused before, try it once more, as a command "
+                "of its own, and report it if it is still refused.")
 
     def _instructions(self, kind: str, common: bool = True) -> Path:
         """The stage's instructions, one file for --append-system-prompt-file, kept in Order
@@ -741,17 +759,22 @@ class Runner:
         if kind == "draft_specs":
             # It commits its drafts by path and adds its line to docs/STATUS.md, as the
             # factory's workflow asks (decided 6 Dec 2026, after step c).
-            return base + [f"Write(./drafts/{project}/**)", f"Edit(./drafts/{project}/**)",
+            # Edit(path) rules cover the Write tool too; Write(path) rules are never matched.
+            return base + [f"Edit(./drafts/{project}/**)",
                            f"Bash({py} -m core.qc.spec check *)",
                            "Edit(./docs/STATUS.md)", f"Bash(git add drafts/{project}/*)",
                            "Bash(git add docs/STATUS.md)", "Bash(git commit *)"]
         if kind == "make_stem":
-            return base + [f"Write(./generators/{project}/**)",
-                           f"Edit(./generators/{project}/**)",
+            # Its line in docs/STATUS.md too: the factory updates it at the end of every task
+            # (the real session's Edit was refused, 7 Dec 2026).
+            return base + [f"Edit(./generators/{project}/**)", "Edit(./docs/STATUS.md)",
                            f"Bash({py} -m core.qc.spec show *)", f"Bash({py} -m core.qc.run *)",
                            f"Bash({py} generators/{project}/*)",
                            f"Bash(git add generators/{project}/*)", "Bash(git commit *)"]
-        return base + [f"Write(./drafts/{project}/**)", f"Edit(./drafts/{project}/**)"]
+        # read_answers: the factory keeps the picks file beside the stem's QC reports, and
+        # the ear line goes into docs/STATUS.md (the real session asked for both, 7 Dec 2026).
+        return base + [f"Edit(./drafts/{project}/**)", f"Edit(./reports/{project}/**)",
+                       "Edit(./docs/STATUS.md)"]
 
     def _previous_reported(self, session_id: str) -> float:
         r = self.db.one("SELECT MAX(cost_reported_usd) m FROM runner_calls WHERE session_id=?",

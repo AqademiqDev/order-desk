@@ -181,9 +181,20 @@ Every call:
   tickets` in WSL, as `LISTENING_TICKETS.md` says). That call's `--settings` add the folder to
   the workshop's sandbox (`sandbox.filesystem.allowWrite`, with the sandbox switches restated
   as strict as the factory's own, so it stays on and fails closed), and its allow list names
-  the exact commands that build a ticket in `.tmp-<id>/` and rename it into place. Its
-  instructions carry the producer's ticket rules (sections 2 to 8, word for word) and this
-  machine's two folders. Without both folders it is refused before it starts;
+  the exact commands that build a ticket in `.tmp-<id>/` and rename it into place. The
+  tickets folder is a working folder of that session too (`--add-dir`), because in `dontAsk`
+  mode a command that reads a path outside the working folders is refused whatever the allow
+  rule says (`sha256sum` on the ticket's copies, 7 Dec 2026). The answers folder is never
+  added: the session reads it with the Read tool only, and the sandbox does not let it write
+  there. Its instructions carry the producer's ticket rules (sections 2 to 8, word for word)
+  and this machine's two folders. Without both folders it is refused before it starts;
+- names file writes with `Edit(path)` rules only: Claude Code matches no `Write(path)` rule
+  (2.1.337 says so in its debug log), and an `Edit` rule covers the Write tool too. Draft
+  specs writes `drafts/<project>/` and `docs/STATUS.md`; make stem `generators/<project>/` and
+  `docs/STATUS.md`; read answers `drafts/<project>/`, `reports/<project>/` (the picks file
+  beside the stem's QC reports) and `docs/STATUS.md`. A call the producer resumes is told
+  that what was refused before may be allowed now, so it tries once more. The refusals behind
+  these lists, and the lists for the producer's review, are in `docs/runner-allow-lists.md`;
 - streams its messages (`stream-json`); its start message is kept with the call and checked:
   signed in with no key, `dontAsk`, only the stage tools, no MCP servers, skills, commands or
   memory, no plugin but those built into Claude Code. The start message does not list

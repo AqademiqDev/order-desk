@@ -221,6 +221,13 @@ def build_args(call: Call, launcher: Launcher) -> list[str]:
         args += WORKSHOP + ["--tools", ",".join(WORKSHOP_TOOLS), "--settings",
                             json.dumps(workshop_settings(launcher.where(), call.write_dirs),
                                        separators=(",", ":"))]
+        # A Bash command that reads a path outside the working folders is refused in dontAsk
+        # mode whatever the allow rule says (sha256sum on a ticket's copies, 7 Dec 2026), so
+        # a folder it writes is a working folder too. Writes there still need an Edit rule.
+        # Only folders it writes: an added folder may widen what the sandbox lets it write,
+        # so the answers folder, which it only reads (with Read), is never added.
+        for d in call.write_dirs:
+            args += ["--add-dir", d]
     args += ["--resume", call.resume] if call.resume else ["--session-id", call.session_id]
     return args
 

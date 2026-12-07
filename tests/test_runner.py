@@ -274,6 +274,10 @@ def test_a_crash_mid_stage_leaves_it_interrupted_and_nothing_reruns(factory):
     desk.runner.drain()
     last = calls_log(f)[-1]
     assert arg(last, "--resume") == session and "--session-id" not in last["argv"]
+    # Told that what was refused before may be allowed now (a resumed session does not try
+    # again on its own: draft specs, 7 Dec 2026).
+    assert "if a step was refused before, try it once more" in arg(last, "-p")
+    assert "try it once more" not in arg(calls_log(f)[0], "-p")
     assert desk.runner.stage(st["id"])["status"] == "needs_ear"
     assert desk.runner.calls(st["id"])[-1]["started_by"] == "Ridhwan"
 
@@ -391,7 +395,7 @@ def test_drafting_specs_needs_make_mode_too(factory):
 
 def test_drafting_may_commit_its_drafts_and_its_status_line():
     allowed = rn.Runner.allow_list(None, "draft_specs", "lobby")
-    for a in ("Write(./drafts/lobby/**)", "Edit(./docs/STATUS.md)", "Bash(git add drafts/lobby/*)",
+    for a in ("Edit(./drafts/lobby/**)", "Edit(./docs/STATUS.md)", "Bash(git add drafts/lobby/*)",
               "Bash(git add docs/STATUS.md)", "Bash(git commit *)"):
         assert a in allowed, a
     assert not [a for a in allowed if "projects" in a or a.startswith("Bash(git rm")]
@@ -438,6 +442,48 @@ def test_a_ticket_stage_may_write_its_ticket_and_nothing_else_outside_the_worksh
         "allowWrite"] == [t]
     with pytest.raises(cc.CallError):          # the sheet reading writes nowhere
         cc.build_args(cc.Call(**base, isolated=True, tools=["Read"], write_dirs=[t]), lau)
+    # The tickets folder is a working folder of the session too (--add-dir), so commands may
+    # read it; nothing else is added, the answers folder included.
+    assert [args[i + 1] for i, x in enumerate(args) if x == "--add-dir"] == [t]
+    assert "--add-dir" not in cc.build_args(cc.Call(**base), lau)
+
+
+def test_the_allow_lists_name_no_write_rule_and_each_stage_its_own_files():
+    t = "/home/r/listening/tickets"
+    lists = {k: rn.Runner.allow_list(None, k, PROJECT, "bed-a", t) for k in rn.RUNNER_KINDS}
+    # Claude Code never matches Write(path) rules; Edit(path) rules cover the Write tool.
+    assert not [a for v in lists.values() for a in v if a.startswith("Write")]
+    assert "Edit(./docs/STATUS.md)" in lists["make_stem"]
+    assert f"Edit(./generators/{PROJECT}/**)" in lists["make_stem"]
+    # Read answers writes the picks file beside the stem's reports, and its STATUS line.
+    ra = lists["read_answers"]
+    for a in (f"Edit(./reports/{PROJECT}/**)", f"Edit(./drafts/{PROJECT}/**)",
+              "Edit(./docs/STATUS.md)"):
+        assert a in ra, a
+    assert not [a for a in ra if "generators" in a or a.startswith("Bash(git")
+                and not a.startswith(("Bash(git status", "Bash(git log", "Bash(git diff"))]
+    for k, v in lists.items():
+        assert not cc.check_allow_list(v), k
+        assert not [a for a in v if "projects" in a or "rm " in a], k
+
+
+def test_a_factory_stem_id_keeps_its_case(factory):
+    f = factory
+    desk = desk_for(f)
+    oid = to_make(desk, f, make=False)
+    producer_moves_drafts(f)
+    (f.ws / "projects" / PROJECT / "stems" / "LNG_Z1_R1_pad.yaml").write_text(
+        "stem_id: LNG_Z1_R1_pad\n", encoding="utf-8")
+    git(f.ws, "add", "projects")
+    git(f.ws, "commit", "-q", "-m", "a factory stem")
+    gate = stage_of(desk, oid, "specs_in_place")["id"]
+    with pytest.raises(rn.RunnerError, match="stems/: LNG_Z1_R9_none, ../LNG_Z1_R1_pad."):
+        desk.runner.make_overnight(PRODUCER, gate,
+                                   ["LNG_Z1_R1_pad", "LNG_Z1_R9_none", "../LNG_Z1_R1_pad"])
+    desk.runner.make_overnight(PRODUCER, gate, ["LNG_Z1_R1_pad"])
+    st = stage_of(desk, oid, "make_stem", "LNG_Z1_R1_pad")
+    assert st["stem_id"] == "LNG_Z1_R1_pad"
+    assert "stem LNG_Z1_R1_pad." in desk.runner._prompt(st, PROJECT)
 
 
 def test_a_ticket_stage_is_told_the_ticket_rules_and_this_machines_folders(factory):

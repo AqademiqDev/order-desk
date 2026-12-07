@@ -61,6 +61,7 @@ FLAGS_WITH_VALUE = {"-p", "--output-format", "--json-schema", "--permission-mode
                     "--allowedTools", "--disallowedTools", "--max-budget-usd", "--max-turns",
                     "--model", "--append-system-prompt-file", "--session-id", "--resume",
                     "--tools", "--setting-sources", "--settings"}
+REPEATED = {"--add-dir"}       # given once per folder
 BOOL_FLAGS = {"--bare", "--strict-mcp-config", "--safe-mode", "--disable-slash-commands",
               "--verbose"}
 KEEP_ENV = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH"}
@@ -123,7 +124,10 @@ def parse(argv: list[str]) -> tuple[dict, list[str]]:
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a in FLAGS_WITH_VALUE:
+        if a in REPEATED:
+            opts.setdefault(a, []).append(argv[i + 1])
+            i += 2
+        elif a in FLAGS_WITH_VALUE:
             opts[a] = argv[i + 1]
             i += 2
         elif a in BOOL_FLAGS:
@@ -217,8 +221,13 @@ def main(argv: list[str]) -> int:
                 return fail("a ticket stage's sandbox may write the tickets folder only")
             if not any(r.startswith("Bash(mv ") for r in opts["--allowedTools"].split(",")):
                 return fail("a ticket stage may rename its finished ticket into place")
-        elif extra:
-            return fail("only a ticket stage writes outside the workshop")
+            # The tickets folder is a working folder too, so commands may read it; the answers
+            # folder never is (it is only read with Read).
+            added = [os.path.normcase(os.path.normpath(x)) for x in opts.get("--add-dir", [])]
+            if added != [want]:
+                return fail("a ticket stage's only added folder is the tickets folder")
+        elif extra or opts.get("--add-dir"):
+            return fail("only a ticket stage reaches outside the workshop")
     n = counts.get(kind, 0)
     counts[kind] = n + 1
     counts_file.write_text(json.dumps(counts))
@@ -245,7 +254,7 @@ def main(argv: list[str]) -> int:
         if not UUID.match(sid):
             return fail("no session id")
         m = re.search(r"project ([a-z0-9._-]+)", prompt)
-        s = re.search(r"stem ([a-z0-9._-]+?)\.(?:\s|$)", prompt)
+        s = re.search(r"stem ([A-Za-z0-9._-]+?)\.(?:\s|$)", prompt)
         sessions[sid] = {"cost": 0.0, "project": m.group(1) if m else "",
                          "stem": s.group(1) if s else ""}
     sess = sessions[sid]

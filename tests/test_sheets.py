@@ -116,6 +116,19 @@ def test_a_value_with_no_quote_or_a_quote_not_in_the_sheet_is_flagged():
     assert sh.quote_found("\u201cno vocals\u201d", 'say "no vocals" please')
 
 
+def test_a_speech_pocket_only_when_the_sheet_says_it_outright():
+    from orderdesk.runner import INSTRUCTIONS
+    words = (INSTRUCTIONS / "read_sheet.md").read_text(encoding="utf-8")
+    assert "true only if the sheet asks outright" in words and "give null and ask" in words
+    quote = "Staff need to be heard at the desk without raising their voices"
+    d = sh.to_draft(answer_with(speech_pocket={"value": True, "quote": quote, "page": 2}))
+    assert d.form["pocket_on"] == "1"
+    assert f'Speech pocket: on, from the sheet\'s words "{quote}". Check they ask for it ' \
+        "outright." in d.flags
+    d = sh.to_draft(answer_with(speech_pocket={"value": None, "quote": "", "page": None}))
+    assert d.form["pocket_on"] == "" and not [x for x in d.flags if "Speech pocket" in x]
+
+
 def test_a_role_word_the_desk_doesnt_know():
     a = answer_with(stems=[
         dict(SHEET_ANSWER["stems"][0]),

@@ -366,6 +366,11 @@ def to_draft(a: dict, text: str | None = None) -> Draft:
     form["pocket_q"] = f"{intake.SPEECH_POCKET['q']:g}"
     src("pocket", "speech_pocket", v if isinstance(v, bool) else None, q, p,
         "" if isinstance(v, bool) else "The sheet doesn't say; off.")
+    if v is True:
+        # A pocket changes every file, and a reading has taken it from words that only came
+        # near it (hotel lobby sample, 7 Dec 2026): a person checks the words ask for it.
+        flags.append("Speech pocket: on, from the sheet's words"
+                     + (f' "{q}"' if q else "") + ". Check they ask for it outright.")
 
     others = [z for z in (a.get("other_zones") or []) if isinstance(z, str) and z.strip()]
     if others:

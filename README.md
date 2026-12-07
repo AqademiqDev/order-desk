@@ -22,7 +22,11 @@ Still to come:
 - step 3, the runner (`../step-3-plan.md`). Stop 1 (the runner core) and stop 2 (reading a
   spec sheet) are built and tested against a fake `claude`. One real sheet reading was made on
   6 Dec 2026, on a made-up test sheet, signed in with this machine's Claude Code sign-in. Stop
-  2's done check on the hotel lobby brief, and stops 3 and 4, are to come.
+  2's done check was accepted on 7 Dec 2026 on a sample hotel lobby brief made from the
+  values the factory's notes quote (the issued PDF could not be had): two readings, USD 0.20
+  and 0.21, each matching the approved project except the three levels changed later
+  (P-21/D-107). Stop 3 is built and was run on the test bench; stop 4, the producer's
+  overnight run, is to come (`docs/stop-4-overnight-run.md`).
 
 ## Run it
 

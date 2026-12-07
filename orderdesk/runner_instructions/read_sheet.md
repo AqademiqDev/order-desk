@@ -38,7 +38,11 @@ The engine has five roles:
 - `target` is "venue" for a venue or "phone" for a phone app. `generative_on` is whether the
   sheet allows generated audio (true), forbids it (false) or does not say (null).
 - `channels` 1 for mono, 2 for stereo. `highpass_hz` and `highpass_slope_db_oct` only if the
-  sheet names them. `speech_pocket`: true if the sheet asks to keep room for speech.
+  sheet names them. `speech_pocket`: true only if the sheet asks outright for room for
+  speech in the sound itself (a speech pocket, or space in the mix for voices or
+  announcements); false only if it says outright not to. Do not work it out from the venue,
+  from people talking there or from how loud the music should be: if the sheet only comes
+  near it, give null and ask in `questions`.
 - `client_rules`: each rule the sheet sets for the sound (for example "no vocals", "completely
   dry"), in plain words, each with its quote and page.
 - `questions`: every point the sheet leaves open or unclear that an order needs, each with a

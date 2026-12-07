@@ -179,6 +179,10 @@ class Call:
     # only these tools exist at all (--tools). Other calls load the workshop's own (WORKSHOP).
     isolated: bool = False
     tools: list[str] | None = None
+    # Workshop calls only: folders outside the workshop its sandbox may also write, as claude
+    # sees them (the listening tickets folder). Added to the workshop's own sandbox, never
+    # in place of it.
+    write_dirs: list[str] = field(default_factory=list)
 
 
 def build_args(call: Call, launcher: Launcher) -> list[str]:
@@ -204,6 +208,8 @@ def build_args(call: Call, launcher: Launcher) -> list[str]:
             "--model", call.model,
             "--append-system-prompt-file", launcher.path_arg(call.instructions)]
     if call.isolated:
+        if call.write_dirs:
+            raise CallError("A read-only call writes nowhere.")
         args += ISOLATED
         if call.tools is not None:
             if not call.tools or set(call.tools) - BARE_OK:
@@ -213,7 +219,7 @@ def build_args(call: Call, launcher: Launcher) -> list[str]:
         if call.tools is not None:
             raise CallError("A workshop call's tools are fixed (WORKSHOP_TOOLS).")
         args += WORKSHOP + ["--tools", ",".join(WORKSHOP_TOOLS), "--settings",
-                            json.dumps(workshop_settings(launcher.where()),
+                            json.dumps(workshop_settings(launcher.where(), call.write_dirs),
                                        separators=(",", ":"))]
     args += ["--resume", call.resume] if call.resume else ["--session-id", call.session_id]
     return args
@@ -272,17 +278,49 @@ def parse_init(stdout: str) -> dict | None:
     return None
 
 
-def workshop_settings(where: str) -> dict:
+def workshop_settings(where: str, write_dirs: list[str] | tuple = ()) -> dict:
     """--settings for a workshop call: no auto-memory, and no CLAUDE.md from outside the
     workshop (`where`, the folder as claude sees it): not the user's (~/.claude of any user),
-    and not one in a folder above the workshop."""
+    and not one in a folder above the workshop. `write_dirs`: folders outside the workshop
+    its sandbox may also write (sandbox.filesystem.allowWrite, which Claude Code adds to the
+    workshop's own sandbox settings; checked on 2.1.337, 7 Dec 2026)."""
     parts = where.replace("\\", "/").rstrip("/").split("/")
     ex = ["/home/*/.claude/**", "/root/.claude/**"]
     for i in range(len(parts) - 1, 0, -1):
         up = "/".join(parts[:i])
         ex += [f"{up}/{n}" for n in ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md",
                                      ".claude/rules/**")]
-    return {"autoMemoryEnabled": False, "claudeMdExcludes": ex}
+    out = {"autoMemoryEnabled": False, "claudeMdExcludes": ex}
+    if write_dirs:
+        errs = [e for d in write_dirs for e in check_write_dir(d, where)]
+        if errs:
+            raise CallError(" ".join(errs))
+        # Claude Code reads each source's allowWrite on its own and adds them up (2.1.337).
+        # The switches are said again, as strict as the factory's own, so the sandbox stays
+        # on and fails closed however the sources are merged; they can only tighten.
+        out["sandbox"] = dict(SANDBOX_STRICT, filesystem={"allowWrite": list(write_dirs)})
+    return out
+
+
+# The factory workshop's own sandbox switches (its .claude/settings.json, export d146756).
+SANDBOX_STRICT = {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
+                  "autoAllowBashIfSandboxed": False}
+
+
+def check_write_dir(d: str, where: str) -> list[str]:
+    """What is wrong with an extra folder a workshop call's sandbox may write: it must be one
+    plain absolute folder, deep enough to be a folder of its own, and must not hold the
+    workshop (that would lift the workshop's own write rules)."""
+    p = str(d).replace("\\", "/").rstrip("/")
+    w = str(where).replace("\\", "/").rstrip("/")
+    absolute = p.startswith("/") or bool(re.match(r"^[A-Za-z]:/", p))
+    if not absolute or re.search(r"[*?\[\]{}]", p) or "/../" in p + "/" or "/./" in p + "/":
+        return [f"{d!r} is not one plain absolute folder."]
+    if len([x for x in p.split("/") if x and not x.endswith(":")]) < 3:
+        return [f"{d!r} is too near the top of the disk to open for writing."]
+    if (w.lower() + "/").startswith(p.lower() + "/"):
+        return [f"{d!r} holds the workshop; its write rules stay the workshop's own."]
+    return []
 
 
 def check_init(init: dict | None, tools: list[str] | None = None) -> list[str]:

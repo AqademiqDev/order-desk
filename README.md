@@ -176,6 +176,14 @@ Every call:
   `--settings` that turn auto-memory off and exclude every `CLAUDE.md` outside the workshop
   (the user's `~/.claude`, and any in a folder above the workshop). `--setting-sources` alone
   does not keep the user's `CLAUDE.md` out (found in a dry run of Claude Code 2.1.337);
+- writes nothing outside the workshop, except a make-stem or read-answers call, which may
+  write its listening ticket into the tickets folder (`listening_tickets_dir`, `~/listening/
+  tickets` in WSL, as `LISTENING_TICKETS.md` says). That call's `--settings` add the folder to
+  the workshop's sandbox (`sandbox.filesystem.allowWrite`, with the sandbox switches restated
+  as strict as the factory's own, so it stays on and fails closed), and its allow list names
+  the exact commands that build a ticket in `.tmp-<id>/` and rename it into place. Its
+  instructions carry the producer's ticket rules (sections 2 to 8, word for word) and this
+  machine's two folders. Without both folders it is refused before it starts;
 - streams its messages (`stream-json`); its start message is kept with the call and checked:
   signed in with no key, `dontAsk`, only the stage tools, no MCP servers, skills, commands or
   memory, no plugin but those built into Claude Code. The start message does not list

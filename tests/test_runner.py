@@ -398,6 +398,82 @@ def test_drafting_may_commit_its_drafts_and_its_status_line():
     assert not cc.check_allow_list(allowed)
 
 
+def test_a_ticket_stage_may_write_its_ticket_and_nothing_else_outside_the_workshop():
+    t = "/home/r/listening/tickets"
+    for kind in rn.TICKET_KINDS:
+        allowed = rn.Runner.allow_list(None, kind, PROJECT, "bed-a", t)
+        for a in ("Edit(//home/r/listening/tickets/.tmp-*/**)", f"Bash(mkdir -p {t}/.tmp-*)",
+                  f"Bash(cp renders/{PROJECT}/* {t}/.tmp-*)", f"Bash(mv {t}/.tmp-* {t}/*)",
+                  "Bash(sha256sum *)", f"Bash(df -k {t})"):
+            assert a in allowed, (kind, a)
+        assert not cc.check_allow_list(allowed), kind
+    # No folder named: no ticket rules; drafting never gets them.
+    assert not [a for a in rn.Runner.allow_list(None, "make_stem", PROJECT, "bed-a")
+                if "listening" in a or a.startswith("Bash(mv")]
+    assert not [a for a in rn.Runner.allow_list(None, "draft_specs", PROJECT, "", t)
+                if "listening" in a]
+    # The sandbox: the workshop's own, plus the tickets folder, and only a plain folder that
+    # does not hold the workshop.
+    where = "/home/r/stem-factory-dev"
+    st = cc.workshop_settings(where, [t])
+    assert st["sandbox"]["filesystem"] == {"allowWrite": [t]}
+    # The switches as strict as the factory's own, whatever the merge.
+    assert {k: st["sandbox"][k] for k in cc.SANDBOX_STRICT} == {
+        "enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
+        "autoAllowBashIfSandboxed": False}
+    assert "sandbox" not in cc.workshop_settings(where)
+    assert cc.check_write_dir(t, where) == []
+    assert cc.check_write_dir("C:/Users/r/listening/tickets", "C:/Users/r/ws") == []
+    for bad in ("/", "/home", "/home/r", "listening/tickets", "~/listening/tickets",
+                "/home/r/listening/*", "/home/r/../r/listening", where, "/home/r/stem-factory-dev/.."):
+        assert cc.check_write_dir(bad, where), bad
+    with pytest.raises(cc.CallError):
+        cc.workshop_settings(where, ["/home"])
+    base = dict(prompt="p", allowed=["Read"], schema={}, model="m", max_budget_usd=1,
+                max_turns=1, instructions=Path("D:/od/data/runner/make_stem.md"),
+                time_limit_s=1, session_id="00000000-0000-4000-8000-000000000000")
+    lau = cc.Launcher("wsl", ["claude"], distro="Ubuntu", wsl_cwd=where)
+    args = cc.build_args(cc.Call(**base, write_dirs=[t]), lau)
+    assert json.loads(args[args.index("--settings") + 1])["sandbox"]["filesystem"][
+        "allowWrite"] == [t]
+    with pytest.raises(cc.CallError):          # the sheet reading writes nowhere
+        cc.build_args(cc.Call(**base, isolated=True, tools=["Read"], write_dirs=[t]), lau)
+
+
+def test_a_ticket_stage_is_told_the_ticket_rules_and_this_machines_folders(factory):
+    f = factory
+    r = desk_for(f).runner
+    t, a = r.listening_paths()
+    assert t == str(f.tickets.resolve()).replace("\\", "/")
+    text = r._instructions("make_stem").read_text(encoding="utf-8")
+    assert "## 3. A ticket" in text and "## 6. What the session does" in text
+    assert f"`{t}`" in text and f"`{a}`" in text and f"mv {t}/.tmp-<ticket_id>" in text
+    assert "listening_tickets" not in r._instructions("draft_specs").read_text(encoding="utf-8")
+    assert "## 3. A ticket" not in r._instructions("draft_specs").read_text(encoding="utf-8")
+    # In WSL the folders are the paths inside the distro.
+    s = settings_for(f, runner="wsl", runner_workshop_wsl="/home/r/stem-factory-dev",
+                     listening_tickets_dir="//wsl.localhost/Ubuntu/home/r/listening/tickets",
+                     listening_answers_dir="//wsl.localhost/Ubuntu/home/r/listening/answers")
+    assert Desk(s).runner.listening_paths() == ("/home/r/listening/tickets",
+                                                "/home/r/listening/answers")
+
+
+def test_make_stem_waits_for_the_listening_folders(factory):
+    f = factory
+    desk = desk_for(f)
+    oid = to_make(desk, f, stems=["bed-a"])
+    shutil.rmtree(f.tickets)
+    desk.runner.drain()
+    st = stage_of(desk, oid, "make_stem", "bed-a")
+    assert st["status"] == "refused" and "tickets folder is not there" in st["reason"], \
+        st["reason"]
+    assert [c["kind"] for c in calls_log(f)] == ["draft_specs"]
+    # Not named in the settings at all.
+    d2 = desk_for(f, listening_tickets_dir="", listening_answers_dir="")
+    assert any("listening folders" in e
+               for e in d2.runner.preflight(stage_of(desk, oid, "make_stem", "bed-a")))
+
+
 def test_drafting_needs_an_empty_drafts_folder(factory):
     # A call may not delete files, so old drafts would mix with the new ones (step c).
     f = factory

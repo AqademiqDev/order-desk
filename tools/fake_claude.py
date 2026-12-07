@@ -208,6 +208,17 @@ def main(argv: list[str]) -> int:
         st = json.loads(opts.get("--settings") or "{}")
         if st.get("autoMemoryEnabled") is not False or not st.get("claudeMdExcludes"):
             return fail("a workshop call turns auto-memory off and excludes outside CLAUDE.md")
+        # A ticket stage's sandbox may also write the tickets folder, and nothing else; no
+        # other call names a folder outside the workshop.
+        extra = ((st.get("sandbox") or {}).get("filesystem") or {}).get("allowWrite") or []
+        if kind in ("make_stem", "read_answers"):
+            want = os.path.normcase(os.path.normpath(os.environ.get("FAKE_TICKETS_DIR", "")))
+            if [os.path.normcase(os.path.normpath(x)) for x in extra] != [want]:
+                return fail("a ticket stage's sandbox may write the tickets folder only")
+            if not any(r.startswith("Bash(mv ") for r in opts["--allowedTools"].split(",")):
+                return fail("a ticket stage may rename its finished ticket into place")
+        elif extra:
+            return fail("only a ticket stage writes outside the workshop")
     n = counts.get(kind, 0)
     counts[kind] = n + 1
     counts_file.write_text(json.dumps(counts))

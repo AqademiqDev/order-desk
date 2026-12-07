@@ -26,7 +26,9 @@ min_free_gb = 5
 # --- Listening tickets (the producer's LISTENING_TICKETS.md) ---
 # Factory sessions write tickets in the first folder; Order Desk writes answers in the second
 # and nowhere else. Names that start with a dot are ignored. Defaults: ~/listening/tickets and
-# ~/listening/answers on this machine. On the producer's laptop ~/listening is in WSL:
+# ~/listening/answers on this machine. The runner's make-stem and read-answers stages need
+# both named here, where their sessions can reach them. On the producer's laptop ~/listening
+# is in WSL:
 # listening_tickets_dir = "//wsl.localhost/Ubuntu/home/<user>/listening/tickets"
 # listening_answers_dir = "//wsl.localhost/Ubuntu/home/<user>/listening/answers"
 # His fallback, inside the workshop:

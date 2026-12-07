@@ -96,6 +96,51 @@ HEAVY = {"make_stem", "read_answers"}   # take the same lock as splits and confo
 # Catalogue orders only, so every stage runs in make mode (decided 6 Dec 2026); build mode
 # is the producer's own, for new instruments.
 MODES = {"draft_specs": ("make",), "make_stem": ("make",), "read_answers": ("make",)}
+# The stages that write or read listening tickets (LISTENING_TICKETS.md). A read stage may
+# write one too: an operator's Order picks answer goes on to the producer as a new ticket.
+TICKET_KINDS = ("make_stem", "read_answers")
+
+
+def ticket_rules(tickets: str, project: str) -> list[str]:
+    """The allow rules for writing one ticket (LISTENING_TICKETS.md section 3) and checking
+    hashes, with the folder as the session sees it. The ticket is built in .tmp-<id>/ and
+    renamed whole; audio is copied from the project's renders only. The workshop's sandbox
+    lets the session write in this folder only because the call names it (write_dirs)."""
+    t = tickets.replace("\\", "/").rstrip("/")
+    r = "//" + t.lstrip("/")               # a permission rule's absolute path
+    # Edit rules cover the Write tool too; Claude Code does not match Write(path) rules at
+    # all (it says so in its debug log, 2.1.337).
+    return [f"Edit({r}/.tmp-*/**)",
+            f"Bash(df -k {t})", f"Bash(mkdir -p {t}/.tmp-*)",
+            f"Bash(cp renders/{project}/* {t}/.tmp-*)", "Bash(sha256sum *)",
+            f"Bash(du -sb {t}/.tmp-*)", f"Bash(mv {t}/.tmp-* {t}/*)"]
+
+
+def ticket_note(tickets: str, answers: str) -> str:
+    """This machine's listening folders and the exact way to write a ticket here, after the
+    producer's rules in the instructions."""
+    t, a = tickets.rstrip("/"), answers.rstrip("/")
+    return f"""## On this machine (from Order Desk)
+
+- The tickets folder is `{t}` and the answers folder is `{a}`. Use these wherever the rules
+  above say `~/listening/tickets/` or `~/listening/answers/`.
+- Write a ticket with exactly these steps. Run each command on its own (no `&&`, `;`, `|`
+  or `cd`), with the full paths as written here; other commands outside the workshop are
+  refused.
+  1. `df -k {t}`: refuse to write the ticket if less than 2 GB would be left free.
+  2. `mkdir -p {t}/.tmp-<ticket_id>/audio`
+  3. `cp renders/<project>/<file>.wav {t}/.tmp-<ticket_id>/audio/`, one file at a time,
+     straight from the render (never re-encoded).
+  4. `sha256sum <file>` on each source and each copy. They must be equal.
+  5. With the Write tool: `{t}/.tmp-<ticket_id>/ticket.json` and
+     `{t}/.tmp-<ticket_id>/MANIFEST.sha256`.
+  6. `du -sb {t}/.tmp-<ticket_id>`: the ticket's total size, for your summary.
+  7. Last: `mv {t}/.tmp-<ticket_id> {t}/<ticket_id>`
+- The ticket is outside the workshop: put its id in `tickets`, and do not list its files in
+  `files`.
+- To read answers: `{a}/<ticket_id>.json` with the Read tool, and `sha256sum` to check the
+  hashes in it.
+"""
 DEFAULT_CAPS = {"sheet": 1.0, "draft_specs": 2.0, "make_stem": 3.0, "read_answers": 1.0}
 DEFAULT_TURNS = {"sheet": 10, "draft_specs": 60, "make_stem": 200, "read_answers": 40}
 DEFAULT_MINUTES = {"sheet": 10, "draft_specs": 30, "make_stem": 120, "read_answers": 30}
@@ -568,6 +613,8 @@ class Runner:
             errs.append(f"drafts/{lane['project']}/ in the workshop is not empty. Drafting "
                         "writes a whole project there and a call may not delete files, so the "
                         "producer clears or archives the old drafts first.")
+        if kind in TICKET_KINDS:
+            errs += self._listening_errors()
         cap = self.cap(kind)
         so, sd = self.spent_order(st["order_id"]), self.spent_today()
         if so + cap > self.s.runner_cap_order_usd + 1e-9:
@@ -612,6 +659,39 @@ class Runner:
                             "runner works only in the workshop.")
         return errs
 
+    def listening_paths(self) -> tuple[str, str] | None:
+        """The listening tickets and answers folders as the session sees them (inside WSL for
+        a wsl runner), or None if the settings do not name them or a session can't reach
+        them."""
+        if not self.s.listening_configured or not self.s.listening_answers_dir:
+            return None
+        out = []
+        for p in (self.s.listening_tickets_dir, self.s.listening_answers_dir):
+            if self.s.runner == "wsl":
+                w = cc.to_wsl(p, self.s.runner_wsl_distro)
+            else:
+                w = str(Path(p).resolve()).replace("\\", "/")
+            if not w:
+                return None
+            out.append(w.rstrip("/"))
+        return out[0], out[1]
+
+    def _listening_errors(self) -> list[str]:
+        paths = self.listening_paths()
+        if paths is None:
+            return ["Make stem and read answers need the listening folders: name "
+                    "listening_tickets_dir and listening_answers_dir in the settings, in a "
+                    "place the sessions can reach (inside WSL for a wsl runner)."]
+        where = self.launcher().where() if self.launcher() else ""
+        errs = cc.check_write_dir(paths[0], where)
+        if not self.bridge.tickets.is_dir():
+            errs.append("The listening tickets folder is not there "
+                        f"({self.s.listening_tickets_dir}).")
+        if not self.bridge.answers.is_dir():
+            errs.append("The listening answers folder is not there "
+                        f"({self.s.listening_answers_dir}).")
+        return errs
+
     # ----- the call -----
 
     def _prompt(self, st: dict, project: str) -> str:
@@ -633,21 +713,31 @@ class Runner:
     def _instructions(self, kind: str, common: bool = True) -> Path:
         """The stage's instructions, one file for --append-system-prompt-file, kept in Order
         Desk's own data folder. common=False: the kind's own file alone (the sheet reading,
-        which is no factory session)."""
+        which is no factory session). A ticket stage also gets the producer's ticket rules
+        and this machine's folders."""
         out = self.s.data_dir / "runner" / f"{kind}.md"
         text = (((INSTRUCTIONS / "_common.md").read_text(encoding="utf-8") + "\n")
                 if common else "") + (INSTRUCTIONS / f"{kind}.md").read_text(encoding="utf-8")
+        paths = self.listening_paths() if kind in TICKET_KINDS else None
+        if paths:
+            text += "\n" + (INSTRUCTIONS / "listening_tickets.md").read_text(encoding="utf-8")
+            text += "\n" + ticket_note(*paths)
         out.parent.mkdir(parents=True, exist_ok=True)
         if not out.is_file() or out.read_text(encoding="utf-8") != text:
             out.write_text(text, encoding="utf-8")
         return out
 
-    def allow_list(self, kind: str, project: str, stem_id: str = "") -> list[str]:
+    def allow_list(self, kind: str, project: str, stem_id: str = "",
+                   tickets: str = "") -> list[str]:
         """First drafts, written before any real session. Stop 3 replaces them with lists
-        found from a real session's refusals, and the producer reviews them."""
+        found from a real session's refusals, and the producer reviews them. `tickets`: the
+        listening tickets folder as the session sees it; a ticket stage writes its ticket
+        there with the commands ticket_note() names, and nothing else outside the workshop."""
         py = ".venv/bin/python"
         base = ["Read", "Glob", "Grep", "Bash(cat .factory-mode)", "Bash(git status *)",
                 "Bash(git status)", "Bash(git log *)", "Bash(git diff *)"]
+        if kind in TICKET_KINDS and tickets:
+            base += ticket_rules(tickets, project)
         if kind == "draft_specs":
             # It commits its drafts by path and adds its line to docs/STATUS.md, as the
             # factory's workflow asks (decided 6 Dec 2026, after step c).
@@ -714,8 +804,13 @@ class Runner:
             with self.db.conn() as c:
                 self._set(c, sid, "needs_person", "There is no session to resume.")
             return
+        # A ticket stage may also write the listening tickets folder (preflight has checked
+        # it is set, there and not above the workshop); every other call writes nowhere else.
+        paths = self.listening_paths() if kind in TICKET_KINDS else None
+        tickets = paths[0] if paths else ""
         call = cc.Call(prompt=self._prompt(st, project),
-                       allowed=self.allow_list(kind, project, st["stem_id"]),
+                       allowed=self.allow_list(kind, project, st["stem_id"], tickets),
+                       write_dirs=[tickets] if tickets else [],
                        schema=result_schema(kind), model=self.s.runner_model,
                        max_budget_usd=self.cap(kind), max_turns=self.max_turns(kind),
                        instructions=self._instructions(kind),

@@ -536,6 +536,31 @@ class Runner:
         return [n[:-5] for n in self.workshop().files(f"projects/{lane['project']}/stems",
                                                       "*.yaml")]
 
+    def spec_comparisons(self, oid: int) -> list[dict]:
+        """The specs gate: the order beside the drafts and beside projects/, read only, each
+        difference marked (step 3 plan, Specs in place). One entry per folder that holds a
+        project.yaml: where, against (the sheet or the order's cards), rows, diffs, error."""
+        lane = self.lane(oid)
+        if not lane:
+            return []
+        ws, p = self.workshop(), lane["project"]
+        sheet = self.sheets.for_order(oid)
+        answer = sheet.get("answer") if sheet else None
+        out = []
+        for rel in (f"drafts/{p}", f"projects/{p}"):
+            if not ws.has_file(f"{rel}/project.yaml"):
+                continue
+            c = {"where": rel, "against": "sheet" if answer and answer.get("stems") else "order",
+                 "rows": [], "diffs": 0, "error": ""}
+            try:
+                rows = sh.compare_order(self.desk.order(oid), self.desk.cards(oid), answer,
+                                        sh.load_project(ws.folder / rel))
+                c.update(rows=rows, diffs=sum(not r["same"] for r in rows))
+            except Exception as e:      # a file the producer is still editing, say
+                c["error"] = f"Order Desk could not read {rel}/: {type(e).__name__}: {e}"
+            out.append(c)
+        return out
+
     def make_overnight(self, person: Person, sid: int, stem_ids: list[str]) -> None:
         self._need_producer(person)
         st = self._gate(sid, "specs_in_place")

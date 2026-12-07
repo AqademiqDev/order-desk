@@ -55,5 +55,26 @@
   </tr>
   {% endfor %}
 </table>
+{% if specs_gate %}
+<h3 id="specs-beside">The specs beside the order</h3>
+<p class="dim" style="font-size:13px">Read from the workshop, read only. The key, tempo, high-pass, channels and length unit are the order's; {% if comparisons and comparisons[0].against == 'sheet' %}the stems are as the spec sheet was read{% else %}each factory stem is set against the order's card for its engine role{% endif %}. A difference may be right (a level the producer set by ear, say); it is marked so it is seen before "Make overnight".</p>
+{% for c in comparisons %}
+<div class="card" style="margin-bottom:12px">
+  <p style="margin-top:0"><span class="mono">{{ c.where }}/</span>{% if c.where.startswith('drafts/') %}: what draft specs wrote{% else %}: what "Make overnight" makes{% endif %}
+    {% if not c.error %}· {% if c.diffs %}<span class="pill clay">{{ c.diffs }} difference{{ 's' if c.diffs != 1 }}</span>{% else %}<span class="pill lime">no differences</span>{% endif %}{% endif %}</p>
+  {% if c.error %}<div class="flag">{{ c.error }}</div>
+  {% else %}
+  <table class="lane compare-specs">
+    <tr><th>What</th><th>{{ 'Sheet' if c.against == 'sheet' else 'Order' }}</th><th>Specs</th><th></th></tr>
+    {% for r in c.rows %}
+    <tr{% if not r.same %} class="differs"{% endif %}><td>{{ r.what }}</td><td class="mono">{{ r.sheet }}</td><td class="mono">{{ r.approved }}</td><td class="nowrap">{% if r.same %}<span class="dim">same</span>{% else %}<span class="pill clay">differs</span>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</div>
+{% else %}
+<p class="flag">No project.yaml in drafts/{{ lane.project }}/ or projects/{{ lane.project }}/ yet.</p>
+{% endfor %}
+{% endif %}
 <p class="dim" style="font-size:13px">Promote, accept, store and deliver stay the producer's, in production, as today.</p>
 {% endif %}

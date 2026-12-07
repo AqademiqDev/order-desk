@@ -154,8 +154,12 @@ A factory lane goes stage by stage. The producer's steps are clicks; the runner'
 1. **Brief in place** (the producer): the brief goes into `projects/<project>/brief/`.
 2. **Draft specs** (the runner): workflow G steps 2 and 3, drafts only. It commits its drafts
    and its line in `docs/STATUS.md` by path; it never touches `projects/` or deletes a file.
-3. **Specs in place** (the producer): he moves the drafts into `projects/`, commits, ticks
-   the stems and clicks "Make overnight".
+3. **Specs in place** (the producer): the order page shows the specs beside the order, read
+   only from `drafts/<project>/` and, once he has moved them, `projects/<project>/`: key,
+   tempo, high-pass, channels, then each stem's role, length and level against the spec
+   sheet as read (or, with no sheet, the order's card for its engine role). Every difference
+   is marked; a difference may be right, it is there to be seen. He moves the drafts into
+   `projects/`, commits, ticks the stems and clicks "Make overnight".
 4. **Make stem** (the runner, one stem at a time): workflow C, then an Order picks ticket.
 5. **Read answers** (the runner): when the answers file arrives, the make session is resumed
    with "answers ready: <ticket_id>". A Change starts a new make round in a new session.

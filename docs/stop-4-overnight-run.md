@@ -57,7 +57,8 @@ never works in production. Those stay the producer's.
    `projects/<project>/brief/` in the workshop and commit it, then click **Brief in place**.
 5. **Draft specs** runs by itself (cap USD 2). `drafts/<project>/` must be empty first. It
    drafts the project, runs the spec check, and commits its drafts and its STATUS.md line.
-6. **Specs in place:** compare the drafts, move them into `projects/`, commit, review. Then tick
+6. **Specs in place:** read "The specs beside the order" on the order page (every difference
+   is marked), move the drafts into `projects/`, commit, review. Then tick
    the stems to make and click **Make overnight**.
 7. **Leave it running:** laptop plugged in, lid open, Order Desk open. Start no split or
    conform: one heavy job at a time. Stems are made one at a time, each capped at USD 3, and

@@ -537,7 +537,8 @@ def load_project(project_dir: Path) -> dict:
         d = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
         sid = str(d.get("id") or f.stem)
         word = re.sub(r"^[A-Za-z]+_Z\d+_R\d+[a-z]?_", "", sid)
-        stems.append({"label": f"R{d.get('role')}", "word": word,
+        role = d.get("role")
+        stems.append({"label": f"R{role}" if role is not None else sid, "word": word,
                       "length_beats": d.get("length_beats"), "length_s": d.get("length_s"),
                       "lufs": d.get("loudness_lufs"), "loop": d.get("loop"), "file": f.name})
     return {"tempo_bpm": pj.get("tempo_bpm"), "key": key.group(1) if key else None,
@@ -599,6 +600,59 @@ def compare(a: dict, approved: dict) -> list[dict]:
     for s in by_label.values():
         row(f"{s.get('label')}: on the sheet only", s.get("name"), "not in the approved specs",
             False)
+    return rows
+
+
+def compare_order(order: dict, cards: list[dict], answer: dict | None,
+                  approved: dict) -> list[dict]:
+    """The order against a factory project's specs (drafts or projects/), as compare() does,
+    for the producer's specs gate. The key, tempo, high-pass, channels and length unit are the
+    order's own (a person may have changed them at Start). The stems are the sheet's, one row
+    each, when the order came from a sheet; otherwise the order's cards, one per engine role,
+    so every factory stem of a role is set against that role's card."""
+    def v(x):
+        return {"value": x, "quote": "", "page": None}
+    hp = order.get("highpass_hz")
+    a = {"musical_key": v(order.get("musical_key") or None),
+         "tempo_bpm": v(order.get("tempo_bpm")),
+         "highpass_hz": v(hp),
+         "highpass_slope_db_oct": v(order.get("highpass_slope") if hp else None),
+         "channels": v(order.get("channels")),
+         "length_unit": v(order.get("length_unit"))}
+    if answer and answer.get("stems"):
+        return compare({**a, "stems": answer["stems"]}, approved)
+    rows = [r for r in compare({**a, "stems": []}, approved)
+            if not r["what"].endswith(": on the sheet")]
+
+    def row(what, sheet, appr, same):
+        rows.append({"what": what, "sheet": "" if sheet is None else sheet,
+                     "approved": "" if appr is None else appr, "same": bool(same)})
+
+    by_role = {c["role"]: c for c in cards}
+    unit, tempo = order.get("length_unit"), order.get("tempo_bpm")
+    used = set()
+    for st in approved["stems"]:
+        name = f"{st['label']} {st['word']}"
+        role, _ = map_role(st["word"], None)
+        card = by_role.get(role)
+        if card is None:
+            row(f"{name}: in the order", f"no {role} card" if role else "no engine role",
+                "yes", False)
+            continue
+        used.add(role)
+        want, u = ((st["length_beats"], "beats") if st["length_beats"] is not None
+                   else (st["length_s"], "s"))
+        got = card["length_value"]
+        if unit != u and tempo:
+            got = got * float(tempo) / 60.0 if u == "beats" else got * 60.0 / float(tempo)
+        row(f"{name}: length ({u}), {role} card", round(got, 6), want,
+            want is not None and abs(float(got) - float(want)) < 1e-6)
+        lufs = card["target_lufs"]
+        row(f"{name}: level (LUFS), {role} card", lufs, st["lufs"],
+            st["lufs"] is not None and abs(float(lufs) - float(st["lufs"])) < 1e-6)
+    for c in cards:
+        if c["role"] not in used:
+            row(f"{c['role']} card: in the specs", "in the order", "no stem of this role", False)
     return rows
 
 

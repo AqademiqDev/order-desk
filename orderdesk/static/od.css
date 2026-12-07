@@ -488,6 +488,7 @@ audio:not(.enhanced) { width: 100%; max-width: 520px; height: 36px; vertical-ali
 pre.said { white-space: pre-wrap; word-break: break-word; background: var(--surface-raised);
   border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; margin: 6px 0 14px; }
 table.lane td { vertical-align: top; }
+table.compare-specs tr.differs td { background: color-mix(in srgb, var(--bad) 8%, transparent); }
 .runner-switch { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; }
 
 /* A spec sheet's summary: under each value, the sheet's words, or why it is not from the sheet. */

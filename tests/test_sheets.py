@@ -169,6 +169,49 @@ def test_comparison_with_approved_specs(tmp_path):
     assert sh._key_norm("E\u266d major") == sh._key_norm("Eb major") == sh._key_norm("E flat major")
 
 
+def test_the_order_beside_the_specs(tmp_path):
+    p = tmp_path / "hotel"
+    (p / "stems").mkdir(parents=True)
+    (p / "project.yaml").write_text(
+        "# Hotel, one zone, E-flat major, one 72 BPM grid.\nproject: hotel\n"
+        "profile: venue-mono\nhighpass:\n  freq_hz: 90\n  slope_db_oct: 12\ntempo_bpm: 72\n")
+    for sid, role, beats, lufs in (("HTL_Z1_R1_pad", "1", 103, -22.0),
+                                   ("HTL_Z1_R2a_movement", "2a", 127, -23.0),
+                                   ("HTL_Z1_R5a_accent", "5a", 149, None)):
+        (p / "stems" / f"{sid}.yaml").write_text(
+            f"id: {sid}\nrole: {role}\nlength_beats: {beats}\nloudness_lufs: "
+            f"{'null' if lufs is None else lufs}\n")
+    approved = sh.load_project(p)
+    order = {"musical_key": "Eb major", "tempo_bpm": 72.0, "highpass_hz": 90.0,
+             "highpass_slope": 12, "channels": 1, "length_unit": "beats"}
+    # From a sheet: the stems as read, the head as the order holds it (changed at Start).
+    rows = {r["what"]: r for r in sh.compare_order({**order, "tempo_bpm": 70.0}, [],
+                                                   SHEET_ANSWER, approved)}
+    assert rows["key"]["same"] and not rows["tempo (BPM)"]["same"]
+    assert rows["tempo (BPM)"]["sheet"] == 70.0
+    assert not rows["R1 pad: level (LUFS)"]["same"]
+    # No sheet: each factory stem against its engine role's card, lengths in the stem's unit.
+    cards = [{"role": "bed", "length_value": 103, "target_lufs": -22.0},
+             {"role": "lead", "length_value": 127, "target_lufs": -23.0},
+             {"role": "air", "length_value": 20, "target_lufs": -34.0}]
+    rows = {r["what"]: r for r in sh.compare_order(order, cards, None, approved)}
+    assert rows["key"]["same"] and rows["tempo (BPM)"]["same"] and rows["channels"]["same"]
+    assert rows["R1 pad: length (beats), bed card"]["same"]
+    assert rows["R1 pad: level (LUFS), bed card"]["same"]
+    assert rows["R2a movement: length (beats), lead card"]["same"]
+    assert not rows["R5a accent: length (beats), lead card"]["same"]    # 127 against 149
+    assert not rows["R5a accent: level (LUFS), lead card"]["same"]      # no level in the spec
+    assert rows["air card: in the specs"]["approved"] == "no stem of this role"
+    assert not [w for w in rows if w.endswith(": on the sheet")]
+    # Seconds in the order, beats in the specs: converted at the order's tempo.
+    sec = {**order, "length_unit": "s"}
+    rows = {r["what"]: r for r in sh.compare_order(
+        sec, [{"role": "bed", "length_value": 103 * 60 / 72, "target_lufs": -22.0}], None,
+        approved)}
+    assert rows["R1 pad: length (beats), bed card"]["same"]
+    assert rows["R2a movement: in the order"]["sheet"] == "no lead card"
+
+
 def test_the_call_may_only_read():
     base = dict(prompt="p", allowed=["Read"], schema={}, model="m", max_budget_usd=1,
                 max_turns=5, instructions=Path("i.md"), time_limit_s=60,

@@ -816,6 +816,28 @@ def test_the_gates_check_the_workshop(factory):
         desk.runner.make_overnight(PRODUCER, gate, ["bed-a", "pad-z"])
 
 
+def test_the_specs_gate_shows_the_specs_beside_the_order(factory):
+    f = factory
+    desk = desk_for(f)
+    oid = to_make(desk, f, make=False)
+    c = desk.runner.spec_comparisons(oid)
+    assert [x["where"] for x in c] == [f"drafts/{PROJECT}"] and not c[0]["error"]
+    assert c[0]["against"] == "order" and c[0]["diffs"] > 0
+    rows = {r["what"]: r for r in c[0]["rows"]}
+    assert rows["key"]["sheet"] == "D major" and not rows["key"]["same"]   # no key drafted
+    producer_moves_drafts(f)
+    c = desk.runner.spec_comparisons(oid)
+    assert [x["where"] for x in c] == [f"drafts/{PROJECT}", f"projects/{PROJECT}"]
+    # A file it can't read is said, not a failed page.
+    (f.ws / "projects" / PROJECT / "stems" / "bed-a.yaml").write_text("id: [\n", encoding="utf-8")
+    c = desk.runner.spec_comparisons(oid)
+    assert "could not read projects/" in c[1]["error"] and not c[0]["error"]
+    # The order page shows it while the specs gate waits.
+    page = as_(client_for(desk), "Operator").get(f"/orders/{oid}").text
+    assert "The specs beside the order" in page and f"drafts/{PROJECT}/" in page
+    assert "differs" in page
+
+
 def test_order_desk_writes_nothing_in_the_workshop(factory):
     f = factory
     desk = desk_for(f)

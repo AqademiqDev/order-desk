@@ -970,6 +970,7 @@ def _lane(desk: Desk, oid: int) -> dict:
     return {"lane": lane, "stages": stages, "runner": _runner_state(desk),
             "lane_spent": r.spent_order(oid), "lane_cap": desk.s.runner_cap_order_usd,
             "stems_in_place": r.stems_in_place(oid) if gate else [], "specs_gate": gate,
+            "comparisons": r.spec_comparisons(oid) if gate else [],
             "stems_made": made, "retryable": rn.RETRYABLE}
 
 

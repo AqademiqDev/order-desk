@@ -423,7 +423,7 @@ def test_a_failed_reading_waits_for_a_person_and_can_be_read_again(factory, entr
     desk.runner.drain()
     s = desk.runner.sheets.get(sid)
     assert s["status"] == "read" and len(desk.runner.sheets.calls(sid)) == 2
-    assert s["queued_by"] == "Ridhwan"
+    assert s["queued_by"] == "Producer"
 
 
 def test_denials_are_shown_with_the_answer(factory):

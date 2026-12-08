@@ -154,7 +154,7 @@ def test_only_a_local_splitter_is_allowed():
 def http_desk(tmp_path, server, **extra):
     s = from_dict({"generator": "fake", "splitter": "http", "fake_take_s": 40,
                    "people": [{"name": "Operator", "role": "operator"},
-                              {"name": "Ridhwan", "role": "producer"}], **extra},
+                              {"name": "Producer", "role": "producer"}], **extra},
                   tmp_path / "data")
     sp = splitter(server, tmp_path, outputs_dir=tmp_path / "splitter-outputs")
     return Desk(s, splitter=sp), s

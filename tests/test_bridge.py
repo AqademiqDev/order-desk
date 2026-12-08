@@ -28,7 +28,7 @@ EXAMPLE_ANSWERS = {
     "schema": "r13.listening-answers/1",
     "ticket_id": "lnl-brio-b7-20261204-1530-1",
     "ticket_sha256": HEX,
-    "answered_by": "Ridhwan",
+    "answered_by": "Producer",
     "role": "producer",
     "answered_at": "2026-12-04T16:05:00+04:00",
     "device": "AirPods",
@@ -195,7 +195,7 @@ def test_a_changed_or_missing_file_refuses_the_ticket(tickets, answers, ticket, 
     t = b.load(TID)
     assert not t.ok and any(sentence in e for e in t.errors), t.errors
     with pytest.raises(br.BridgeError, match="This ticket is refused"):
-        b.answer(TID, t.sha256, "Ridhwan", "producer", good(tickets))
+        b.answer(TID, t.sha256, "Producer", "producer", good(tickets))
     assert not answers.exists()
 
 
@@ -227,17 +227,17 @@ def test_answers_are_checked_against_the_question(tickets, answers, ticket, qid,
     a = good(tickets)
     a[qid] = answer
     with pytest.raises(br.BridgeError, match=message):
-        br.Bridge(tickets, answers).answer(TID, shown(tickets), "Ridhwan", "producer", a)
+        br.Bridge(tickets, answers).answer(TID, shown(tickets), "Producer", "producer", a)
     assert not answers.exists()
 
 
 def test_written_once_through_a_temporary_name(tickets, answers, ticket):
     b = br.Bridge(tickets, answers)
-    path = b.answer(TID, shown(tickets), "Ridhwan", "producer", good(tickets))
+    path = b.answer(TID, shown(tickets), "Producer", "producer", good(tickets))
     assert path == answers / f"{TID}.json"
     assert sorted(p.name for p in answers.iterdir()) == [f"{TID}.json"]  # no .tmp- left
     with pytest.raises(br.BridgeError, match="already answered"):
-        b.answer(TID, shown(tickets), "Ridhwan", "producer", good(tickets))
+        b.answer(TID, shown(tickets), "Producer", "producer", good(tickets))
     rec = json.loads(path.read_text(encoding="utf-8"))
     check_answers_schema(rec, data(tickets))
     assert "device" not in rec  # Optional: only when given.
@@ -252,7 +252,7 @@ def test_written_once_through_a_temporary_name(tickets, answers, ticket):
 
 def app_for(tmp_path, tickets, answers, configured=True):
     raw = {"generator": "fake", "splitter": "fake",
-           "people": [{"name": "Ridhwan", "role": "producer"},
+           "people": [{"name": "Producer", "role": "producer"},
                       {"name": "Operator", "role": "operator"}]}
     if configured:
         raw |= {"listening_tickets_dir": str(tickets), "listening_answers_dir": str(answers)}
@@ -264,7 +264,7 @@ def test_a_person_answers_his_section_8_ticket_on_the_desk(tmp_path, tickets, an
                                                            capsys):
     before = tree(tickets)
     with TestClient(app_for(tmp_path, tickets, answers)) as c:
-        c.post("/person", data={"name": "Ridhwan", "next": "/orders"})
+        c.post("/person", data={"name": "Producer", "next": "/orders"})
         listen = c.get("/listen").text
         assert "From the factory" in listen and f"/listen/factory/{TID}" in listen
         assert "LNL_Z3_HOST_pad" in listen
@@ -301,7 +301,7 @@ def test_a_person_answers_his_section_8_ticket_on_the_desk(tmp_path, tickets, an
         assert "From the factory" not in listen and "Factory tickets answered" in listen
         assert "answered without listening" not in listen  # Both questions were played.
         done = c.get(f"/listen/factory/{TID}").text
-        assert "Answered by Ridhwan (producer)" in done and "Answered without listening" not in done
+        assert "Answered by Producer (producer)" in done and "Answered without listening" not in done
         assert "Send the answers" not in done
         again = c.post(f"/listen/factory/{TID}", data={"ticket_sha256": shown(tickets)},
                        follow_redirects=False)
@@ -312,12 +312,12 @@ def test_a_person_answers_his_section_8_ticket_on_the_desk(tmp_path, tickets, an
     assert rec["ticket_sha256"] == shown(tickets)
     assert rec["answers"][0]["change"] == EXAMPLE_ANSWERS["answers"][0]["change"]
     assert rec["answers"][0]["note"] == EXAMPLE_ANSWERS["answers"][0]["note"]
-    assert (rec["answered_by"], rec["role"], rec["device"]) == ("Ridhwan", "producer", "AirPods")
+    assert (rec["answered_by"], rec["role"], rec["device"]) == ("Producer", "producer", "AirPods")
     # The session reads it as section 6.2 says, and records the ear lines word for word.
     fake.read(tickets, answers, TID)
     out = capsys.readouterr().out
-    assert "q1 ear (Ridhwan, " in out and "): change; seed 2 is closest but too bright" in out
-    assert "q2 ear (Ridhwan, " in out and "): -22 LUFS; " in out
+    assert "q1 ear (Producer, " in out and "): change; seed 2 is closest but too bright" in out
+    assert "q2 ear (Producer, " in out and "): -22 LUFS; " in out
 
 
 def test_an_operator_may_answer_every_type(tmp_path, tickets, answers):
@@ -350,7 +350,7 @@ def test_an_operator_may_answer_every_type(tmp_path, tickets, answers):
 def test_a_ticket_json_changed_after_it_was_shown_is_refused(tmp_path, tickets, answers,
                                                              ticket):
     with TestClient(app_for(tmp_path, tickets, answers)) as c:
-        c.post("/person", data={"name": "Ridhwan", "next": "/orders"})
+        c.post("/person", data={"name": "Producer", "next": "/orders"})
         sha_shown = shown(tickets)
         assert sha_shown in c.get(f"/listen/factory/{TID}").text
         d = data(tickets)
@@ -366,7 +366,7 @@ def test_a_ticket_json_changed_after_it_was_shown_is_refused(tmp_path, tickets, 
 def test_a_refused_ticket_says_why_and_offers_no_answer(tmp_path, tickets, answers, ticket):
     tamper(tickets, "audio")
     with TestClient(app_for(tmp_path, tickets, answers)) as c:
-        c.post("/person", data={"name": "Ridhwan", "next": "/orders"})
+        c.post("/person", data={"name": "Producer", "next": "/orders"})
         page = c.get(f"/listen/factory/{TID}").text
         assert "This ticket is refused." in page and "changed since the ticket was written" in page
         assert "Send the answers" not in page
@@ -379,7 +379,7 @@ def test_his_fallback_inside_the_workshop_works(tmp_path):
     tid = fake.write(tickets, "lnl-brio-b7-20261204-1700-1")
     b = br.Bridge(tickets, answers)
     assert [t.id for t in b.open_tickets()] == [tid] and b.load(tid).ok
-    assert b.answer(tid, shown(tickets, tid), "Ridhwan", "producer", good(tickets, tid)).is_file()
+    assert b.answer(tid, shown(tickets, tid), "Producer", "producer", good(tickets, tid)).is_file()
 
 
 def test_folders_are_settings_with_his_defaults(tmp_path, tickets, answers):
@@ -391,7 +391,7 @@ def test_folders_are_settings_with_his_defaults(tmp_path, tickets, answers):
         from_dict({"factory_desk_dir": "x"}, tmp_path / "data")
     # Named but unreachable (WSL not running): said plainly. Not named: nothing to say.
     with TestClient(app_for(tmp_path, tmp_path / "no-wsl" / "t", answers)) as c:
-        c.post("/person", data={"name": "Ridhwan", "next": "/orders"})
+        c.post("/person", data={"name": "Producer", "next": "/orders"})
         assert "isn't reachable" in c.get("/listen").text
 
 

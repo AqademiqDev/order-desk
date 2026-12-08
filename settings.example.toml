@@ -127,7 +127,7 @@ runner_stop_grace_s = 30
 
 # People who can pick their name on the first screen.
 [[people]]
-name = "Ridhwan"
+name = "Producer"
 role = "producer"
 
 [[people]]

@@ -92,7 +92,7 @@ def test_a_full_order_in_the_browser(client):
 
     # Keeping a loop puts it in the pool: a producer listens.
     client.post("/person/clear")
-    client.post("/person", data={"name": "Ridhwan", "next": "/orders"})
+    client.post("/person", data={"name": "Producer", "next": "/orders"})
     listen = client.get("/listen").text
     tid = int(re.search(r'href="/listen/(\d+)"><strong>Loop review', listen).group(1))
     page = client.get(f"/listen/{tid}").text
@@ -113,7 +113,7 @@ def test_a_full_order_in_the_browser(client):
 
     lib = client.get("/library").text
     assert lib.count("<strong>bed · loop") == 1 and lib.count("<strong>sub · loop") == 1
-    assert "gemini" in lib and "Ridhwan" in lib
+    assert "gemini" in lib and "Producer" in lib
     ledger = client.get("/library/ledger.jsonl")
     assert len(ledger.text.strip().splitlines()) == 2
     board = client.get("/orders").text

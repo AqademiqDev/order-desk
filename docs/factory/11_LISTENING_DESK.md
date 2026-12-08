@@ -111,7 +111,7 @@ today: Claude changes the generator, never the audio, and writes a new ticket.
   "schema": "orderdesk.answers/1",
   "ticket": "hotel-2-ear-stop-1",
   "ticket_sha256": "<the SHA-256 of ticket.json when it was answered>",
-  "by": "Ridhwan",
+  "by": "Producer",
   "role": "producer",
   "at": "2026-12-04T10:12:00+00:00",
   "answers": [

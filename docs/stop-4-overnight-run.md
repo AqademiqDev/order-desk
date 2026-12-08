@@ -37,7 +37,7 @@ never works in production. Those stay the producer's.
    runner_model = "claude-opus-5-5"
 
    [[people]]
-   name = "Ridhwan"
+   name = "Producer"
    role = "producer"
    ```
    Keep the caps as `settings.example.toml` has them: USD 1 a sheet, 2 to draft specs, 3 a

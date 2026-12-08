@@ -157,7 +157,7 @@ A make session picks between three pad seeds, then a level from a stepped file.
   "schema": "r13.listening-answers/1",
   "ticket_id": "lnl-brio-b7-20261204-1530-1",
   "ticket_sha256": "<64 hex>",
-  "answered_by": "Ridhwan",
+  "answered_by": "Producer",
   "role": "producer",
   "answered_at": "2026-12-04T16:05:00+04:00",
   "device": "AirPods",

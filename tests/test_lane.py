@@ -72,7 +72,7 @@ def test_ledger_rows_are_complete_and_match_the_files(desk, order_id, settings):
         assert row["origin"] == "gemini"
         assert row["model"] == "lyria-3-pro-preview"
         assert row["prompt"] and row["generated_at"] and row["simulated"] is True
-        assert row["approved_by"] == "Ridhwan" and row["approver_role"] == "producer"
+        assert row["approved_by"] == "Producer" and row["approver_role"] == "producer"
         assert row["sha256"] == cf.sha256_file(desk.abs(row["file"]))
         assert row["take"]["sha256"] == cf.sha256_file(desk.abs(row["take"]["file"]))
         assert row["processing"]["length_samples"] == row["length_samples"]
@@ -377,7 +377,7 @@ def test_a_wrong_ledger_row_is_corrected_by_a_later_row(desk, order_id, settings
         with desk.db.conn() as c:
             ledger.correct(c, 9999, "x", "QA")
     with TestClient(create_app(settings, desk, start_workers=False)) as client:
-        client.post("/person", data={"name": "Ridhwan", "next": "/orders"})
+        client.post("/person", data={"name": "Producer", "next": "/orders"})
         page = client.get("/library").text
         assert "Ledger correction" in page and "Accepted by a tester, not the producer." in page
         assert page.count("Ledger correction") == 1

@@ -61,7 +61,7 @@ def library(tmp_path):
 def sdesk(tmp_path, library):
     s = from_dict({"generator": "fake", "splitter": "fake", "libraries": [library],
                    "factory_workshop_dir": str(FACTORY),
-                   "people": [{"name": "Ridhwan", "role": "producer"},
+                   "people": [{"name": "Producer", "role": "producer"},
                               {"name": "Operator", "role": "operator"}]}, tmp_path / "data")
     d = Desk(s)
     oid, _ = d.create_order(PRODUCER, lobby_order())
@@ -193,7 +193,7 @@ def test_a_bundle_is_in_the_factorys_exact_format(sdesk, library):
     file, source, licence, ok, who, day, notes = rows[0]
     assert file == "assets/trial/freesound-rain/rain.wav" and licence == "CC0" and ok == "yes"
     assert "by someone, https://freesound.org/people/someone/sounds/824671/" in source
-    assert who == "Ridhwan" and re.search(r"File SHA-256 [0-9a-f]{64}\.$", notes)
+    assert who == "Producer" and re.search(r"File SHA-256 [0-9a-f]{64}\.$", notes)
     iowa_rows = list(csv.reader(io.StringIO(
         (iowa_b["folder"] / "ledger-rows.csv").read_text(encoding="utf-8"))))
     assert IOWA_QUOTE in iowa_rows[0][1] and "assets/trial/licences/iowa-piano-" in iowa_rows[0][1]
@@ -296,7 +296,7 @@ def test_the_screens(sdesk, library, tmp_path):
     d, oid = sdesk
     app = create_app(d.s, d, start_workers=False)
     with TestClient(app) as c:
-        c.post("/person", data={"name": "Ridhwan", "next": "/orders"})
+        c.post("/person", data={"name": "Producer", "next": "/orders"})
         page = c.get(f"/orders/{oid}/sources").text
         assert "Add a sound" in page and "CC BY-NC" in page and "(refused)" in page
         r = c.post(f"/orders/{oid}/sources/add",

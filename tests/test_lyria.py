@@ -360,7 +360,7 @@ def test_pages_still_show_a_batch_made_with_a_model_no_longer_offered(settings, 
     desk.drain()
     review = one_ticket(desk, "loop_review")
     with TestClient(create_app(settings, desk, start_workers=False)) as c:
-        c.post("/person", data={"name": "Ridhwan", "next": "/orders"})
+        c.post("/person", data={"name": "Producer", "next": "/orders"})
         assert c.get(f"/listen/{review['id']}").status_code == 200
         loop = desk.loops_for_take(take["id"])[0]
         c.post(f"/listen/{review['id']}", data={f"loop_{loop['id']}": "accept"})
@@ -390,7 +390,7 @@ def vertex_settings(tmp_path, **extra):
                       "lyria_backend": "vertex",
                       "gcp_project": PROJECT, "gcp_location": "global",
                       "people": [{"name": "Operator", "role": "operator"},
-                                 {"name": "Ridhwan", "role": "producer"}], **extra},
+                                 {"name": "Producer", "role": "producer"}], **extra},
                      tmp_path / "data")
 
 

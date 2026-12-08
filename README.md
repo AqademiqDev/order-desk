@@ -4,6 +4,9 @@ One desk for every stem we make (R13 Labs). A small web app that runs on a lapto
 in the browser. The plan is in `../R13 Order Desk Briefing v0.5.pdf`; the build plans are
 `../step-1-plan.md` and `../step-2-plan.md`.
 
+**How to use it:** `manual.md` (the whole pipeline, step by step). **For Claude Code:**
+`CLAUDE.md` (how it is built, the rules it keeps, and how to debug it).
+
 **Status, 5 Dec 2026:** step 1 is done (a real Lyria run on 2 Dec gave five accepted loops).
 Step 2's five stops are built and committed:
 1. the house format (mono unless the order says stereo, the order's high-pass and an optional

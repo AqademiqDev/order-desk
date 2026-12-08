@@ -73,7 +73,7 @@ def factory(tmp_path, monkeypatch):
 
 def settings_for(f, **over):
     raw = {"generator": "fake", "splitter": "fake",
-           "people": [{"name": "Ridhwan", "role": "producer"},
+           "people": [{"name": "Producer", "role": "producer"},
                       {"name": "Operator", "role": "operator"}],
            "runner": "direct", "runner_claude": [sys.executable, str(FAKE)],
            "factory_workshop_dir": str(f.ws),
@@ -138,7 +138,7 @@ def to_make(desk, f, stems=("bed-a", "sub-a"), make=True) -> int:
 def answer(f, tid: str) -> None:
     t = br.Bridge(f.tickets, f.answers).load(tid)
     br.Bridge(f.tickets, f.answers).answer(
-        tid, t.sha256, "Ridhwan", "producer",
+        tid, t.sha256, "Producer", "producer",
         {"q1": {"answer": "seed 1", "heard": ["audio/HOST_pad_seed1.wav",
                                               "audio/HOST_zone_mix.wav"]},
          "q2": {"answer": "-22 LUFS", "heard": ["audio/HOST_pad_levels.wav"]}})
@@ -153,7 +153,7 @@ def test_an_order_runs_through_every_stage(factory):
     draft_call = calls_log(f)[0]
     assert draft_call["kind"] == "draft_specs" and draft_call["cwd"] == str(f.ws)
     specs = stage_of(desk, oid, "specs_in_place")
-    assert specs["status"] == "done" and specs["done_by"] == "Ridhwan"
+    assert specs["status"] == "done" and specs["done_by"] == "Producer"
 
     desk.runner.drain()
     bed, sub = stage_of(desk, oid, "make_stem", "bed-a"), stage_of(desk, oid, "make_stem",
@@ -279,7 +279,7 @@ def test_a_crash_mid_stage_leaves_it_interrupted_and_nothing_reruns(factory):
     assert "if a step was refused before, try it once more" in arg(last, "-p")
     assert "try it once more" not in arg(calls_log(f)[0], "-p")
     assert desk.runner.stage(st["id"])["status"] == "needs_ear"
-    assert desk.runner.calls(st["id"])[-1]["started_by"] == "Ridhwan"
+    assert desk.runner.calls(st["id"])[-1]["started_by"] == "Producer"
 
 
 @pytest.mark.parametrize("extra", [{}, {"no_record": True}])
@@ -877,7 +877,7 @@ def test_the_lane_on_the_screens(factory):
     page = c.get(f"/orders/{oid}").text
     assert "The producer does this step." in page and "The brief is in place" not in page
 
-    c = as_(c, "Ridhwan")
+    c = as_(c, "Producer")
     page = c.get(f"/orders/{oid}").text
     assert "The brief is in place</button>" in page
     gate = stage_of(desk, oid, "brief_in_place")["id"]

@@ -76,7 +76,7 @@ def test_a_change_keeps_a_and_brings_b_beside_it(desk, order_id, settings_):
     assert b["processing"]["shelf_db"] == -2.0
     assert desk.abs(a["path"]).exists()  # The old version is kept for the A and B listen.
     rec = json.loads(b["change_json"])
-    assert rec["steps"][0] == "Level -20 to -18 LUFS" and rec["by"] == "Ridhwan"
+    assert rec["steps"][0] == "Level -20 to -18 LUFS" and rec["by"] == "Producer"
     # Keep B: A goes to _to_delete, the ledger records the round.
     desk.review_loops(PRODUCER, review2["id"], {b["id"]: "keep"})
     desk.drain()
@@ -180,7 +180,7 @@ def test_the_browser_flow_of_a_change(settings_, desk, order_id):
     others = [lp["id"] for lp in desk.loops_for_take(review["ref_id"])
               if lp["status"] == "review" and lp["id"] != a["id"]]
     with TestClient(create_app(settings_, desk, start_workers=False)) as c:
-        c.post("/person", data={"name": "Ridhwan", "next": "/orders"})
+        c.post("/person", data={"name": "Producer", "next": "/orders"})
         page = c.get(f"/listen/{review['id']}").text
         assert f'name="loop_{a["id"]}" value="change"' in page and "less busy" in page
         form = {f"loop_{a['id']}": "change", f"tags_{a['id']}": "louder", f"text_{a['id']}":

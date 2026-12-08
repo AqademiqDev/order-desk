@@ -11,7 +11,7 @@ from orderdesk import intake  # noqa: E402
 from orderdesk.desk import Desk  # noqa: E402
 from orderdesk.settings import Person, from_dict  # noqa: E402
 
-PRODUCER = Person("Ridhwan", "producer")
+PRODUCER = Person("Producer", "producer")
 OPERATOR = Person("Operator", "operator")
 
 
@@ -25,7 +25,7 @@ def settings(tmp_path: Path):
             "cap_order_usd": 0.40,
             "cap_day_usd": 0.60,
             "max_takes_per_request": 4,
-            "people": [{"name": "Ridhwan", "role": "producer"},
+            "people": [{"name": "Producer", "role": "producer"},
                        {"name": "Operator", "role": "operator"}],
         },
         tmp_path / "data",

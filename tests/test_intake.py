@@ -117,6 +117,14 @@ def test_a_factory_matched_length_may_pass_30_s_with_a_warning():
                                         CardIn("sub", 23, 2)]))
     assert r.ok, r.errors
     assert any("only because generated audio is off" in w for w in r.warnings)
+    # Or a pool of 1, which has no Gemini place (R11, the Aster sheet: bed 311 s, sub 281 s).
+    r = intake.check(lobby_order(cards=[CardIn("bed", 311, 1, matches_factory=True),
+                                        CardIn("sub", 281, 1, matches_factory=True)]))
+    assert r.ok, r.errors
+    assert any("pool of 1 leaves no place for a Gemini loop" in w for w in r.warnings)
+    # A pool of 2 has a Gemini place, so the ceiling holds.
+    e = errors(cards=[CardIn("bed", 311, 2, matches_factory=True), CardIn("sub", 23, 2)])
+    assert any("bed: 311.00 s is longer than a Lyria take" in x for x in e)
 
 
 def test_factory_lengths_in_the_zone_are_respected():

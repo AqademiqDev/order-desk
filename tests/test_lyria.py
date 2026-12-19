@@ -14,7 +14,7 @@ import pytest
 import soundfile as sf
 
 from orderdesk import conform as cf
-from orderdesk import ledger
+from orderdesk import intake, ledger
 from orderdesk.desk import Desk, DeskError
 from orderdesk.lanes import lyria
 from orderdesk.lanes.fake import FAKE_RATE, synth_parts
@@ -193,6 +193,43 @@ def test_an_api_error_fails_the_batch_and_records_no_takes(settings, key_file, o
     assert KEY not in written and "[api key]" in written
 
 
+BLOCK = FakeApiError("Error code: 400 - {'error': {'message': 'Request blocked due to "
+                     "copyright/recitation content. Please modify your input and retry.', "
+                     "'code': 'recitation'}}")
+
+
+def test_a_copyright_block_stops_that_take_only_and_says_why(settings, key_file, order_id):
+    # The producer's 10 Dec 2026 run: take 1 of 2 blocked. Take 2 is its own request, already
+    # confirmed, so it is still made; the blocked one is never sent again.
+    desk, client, _ = lyria_desk(settings, key_file, [BLOCK, reply(WAV, "audio/wav")])
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 2, "Calm pads. No vocals.")
+    desk.drain()
+    assert len(client.calls) == 2
+    batch = dict(desk.db.one("SELECT * FROM batches"))
+    assert batch["status"] == "done" and batch["cost_usd"] == 0.08
+    assert batch["error"].startswith("1 of 2 takes stopped by Lyria's copyright check")
+    assert desk.db.one("SELECT COUNT(*) n FROM takes")["n"] == 1
+    from fastapi.testclient import TestClient
+    from orderdesk.main import create_app
+    t = one_ticket(desk, "take_audition")
+    with TestClient(create_app(settings, desk, start_workers=False)) as c:
+        c.post("/person", data={"name": "Producer", "next": "/orders"})
+        page = c.get(f"/listen/{t['id']}").text
+    assert "stopped by Lyria&#39;s copyright check" in page
+
+
+def test_every_take_blocked_fails_the_batch_in_plain_words(settings, key_file, order_id):
+    desk, client, _ = lyria_desk(settings, key_file, [BLOCK, BLOCK])
+    desk.request_takes(OPERATOR, order_id, "lyria-3-pro-preview", 2, "Calm pads. No vocals.")
+    desk.drain()
+    batch = dict(desk.db.one("SELECT * FROM batches"))
+    assert batch["status"] == "failed" and batch["cost_usd"] == 0.0
+    assert "Every take stopped by Lyria's copyright check" in batch["error"]
+    assert "name an instrument for each layer" in batch["error"]
+    assert "recitation" in batch["error"]          # the raw reason is kept after the words
+    assert not desk.open_tickets()
+
+
 def test_a_failure_part_way_keeps_the_paid_take_on_disk(settings, key_file, order_id):
     desk, client, _ = lyria_desk(settings, key_file, [
         reply(WAV, "audio/wav"), TimeoutError("read timed out")])
@@ -316,6 +353,16 @@ def test_the_gemini_page_warns_and_asks_before_a_real_send(settings, key_file, o
         assert "Real Gemini." in page and 'data-real="1"' in page and "This is charged." in page
         assert "Test data" not in page
         assert KEY not in page
+        # The fixture's cards name no instruments: the page says which layers are bare.
+        assert "No instrument is named for bed, sub, pulse, air" in page
+        assert "copyright check" in page
+    oid, _ = desk.create_order(PRODUCER, lobby_order(zone="Named", cards=[
+        intake.CardIn("bed", 13, 3, instruments="felt piano"),
+        intake.CardIn("sub", 11, 2, instruments="sine sub-bass")]))
+    with TestClient(create_app(settings, desk, start_workers=False)) as c:
+        c.post("/person", data={"name": "Operator", "next": "/orders"})
+        page = c.get(f"/orders/{oid}/gemini").text
+        assert "No instrument is named" not in page and "(felt piano)" in page
 
 
 def test_a_full_take_asks_lyria_3_pro_for_wav(settings, key_file, order_id):

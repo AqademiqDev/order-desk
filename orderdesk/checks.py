@@ -45,6 +45,33 @@ MIXES = {
 }
 
 
+# What each check mix moves, from prism-core pgae/src/mapping.cpp (map_from_effectives): the
+# layers a mix brings up are where a fault heard in it most likely sits. Words only; the
+# person still decides which stem it is.
+MIX_MOVES = {
+    "neutral": ("every layer sits at its resting level", ("bed", "sub", "pulse", "lead", "air")),
+    "arousal-1.0": ("pulse, lead and air come up and the sound gets brighter",
+                    ("pulse", "lead", "air")),
+    "cognitive_load-1.0": ("the bed comes up; pulse, lead and air drop back or out",
+                           ("bed",)),
+    "readiness-0.0": ("the sub comes up; bed, pulse, lead and air come down", ("sub",)),
+}
+
+
+def fail_help(c: dict) -> list[dict]:
+    """For each mix failed by ear: what that mix moves, and the zone's stems in those layers."""
+    out = []
+    for name, m in (c.get("mixes") or {}).items():
+        if m.get("verdict") != "fail" or name not in MIX_MOVES:
+            continue
+        words, roles = MIX_MOVES[name]
+        stems = [{"role": x["role"], "label": x["label"], "origin": x["origin"]}
+                 for x in c.get("members") or [] if x.get("role") in roles]
+        out.append({"mix": MIXES[name], "note": m.get("note") or "", "moves": words,
+                    "stems": stems})
+    return out
+
+
 class CheckError(Exception):
     """A refusal with a message for the person."""
 

@@ -15,6 +15,20 @@
 <div class="notice bad">The check could not run: {{ c.error }}</div>
 {% else %}
 {% if open_ticket %}<div class="notice">The check mixes are waiting to be heard. <a href="/listen/{{ open_ticket }}">Open the Check mix ticket</a></div>{% endif %}
+{% if fail_help %}
+<div class="notice warn" id="when-a-mix-fails"><strong>A mix failed by ear: what to do next.</strong> This check can't go into a package. It stays on record; the fix is made where the stem was made, then the zone is checked again.
+  {% for f in fail_help %}
+  <p style="margin:10px 0 4px"><strong>{{ f.mix }}</strong>{% if f.note %}: "{{ f.note }}"{% endif %}. In this mix {{ f.moves }}, so look first at:</p>
+  <ul style="margin:0">{% for s in f.stems %}<li>{{ s.role }}: <span class="mono" style="font-size:12px">{{ s.label }}</span> <span class="dim">({{ s.origin }})</span></li>{% endfor %}</ul>
+  {% endfor %}
+  <ol style="margin:10px 0 0">
+    <li>Pick the stem the note points at. Its own file can be heard in the factory delivery.</li>
+    <li>A <strong>factory</strong> stem (recorded sounds included): change it in the factory, for a level by lowering its target level in its spec and making it again, and make a new delivery.</li>
+    <li>A <strong>gemini</strong> loop: an accepted loop can't be changed or taken out in Order Desk yet. Ask the developer before going on.</li>
+    <li>Then run a new engine check on the new zone folder from <a href="/orders/{{ o.id }}/engine-check">Engine checks</a>, and hear its four mixes again.</li>
+  </ol>
+</div>
+{% endif %}
 {% include "_check_results.html" %}
 <h2>Check mixes</h2>
 <table>

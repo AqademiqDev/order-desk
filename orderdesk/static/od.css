@@ -322,7 +322,21 @@ details[open] > :not(summary) { animation: rise .3s var(--ease) both; }
 .player .time { flex: none; font: 500 12px/1 var(--font-instrument); color: var(--text-muted);
   min-width: 86px; text-align: right; font-variant-numeric: tabular-nums; }
 .player .time b { color: var(--text-strong); font-weight: 500; }
+.player .vol { flex: none; display: flex; align-items: center; gap: 4px; margin: 0;
+  color: var(--text-muted); cursor: pointer; }
+.player .vol svg { width: 15px; height: 15px; fill: currentColor; stroke: currentColor;
+  stroke-width: 1.3; stroke-linecap: round; }
+.player .vol svg .w1, .player .vol svg .w2 { fill: none; }
+.player .vol.muted svg .w1, .player .vol.muted svg .w2 { display: none; }
+.player .vol input { width: 52px; margin: 0; accent-color: var(--signal); cursor: pointer; }
 .player.missing { opacity: .6; }
+.drop { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 16px;
+  border: 1.5px dashed var(--line-strong); border-radius: 12px; background: var(--surface-sunk);
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.drop.over { border-color: var(--signal); background: var(--signal-soft); }
+.drop.refused { border-color: var(--bad-text); }
+.drop .drop-hint { font-size: 13px; color: var(--text-muted); }
+.drop.refused .drop-hint { color: var(--bad-text); }
 .player.missing .pp { cursor: not-allowed; transform: none; }
 .player.missing .time { color: var(--bad-text); }
 .player .marks { position: absolute; inset: 0; pointer-events: none; }
@@ -330,7 +344,7 @@ details[open] > :not(summary) { animation: rise .3s var(--ease) both; }
   border-left: 1px dashed var(--signal-text); opacity: .8; }
 .player .mark span { position: absolute; top: -13px; left: 3px; font: 500 9px/1 var(--font-instrument);
   letter-spacing: .1em; text-transform: uppercase; color: var(--signal-text); white-space: nowrap; }
-td .player { min-width: 300px; }
+td .player { min-width: 380px; }
 audio.enhanced { display: none; }
 audio:not(.enhanced) { width: 100%; max-width: 520px; height: 36px; vertical-align: middle; }
 

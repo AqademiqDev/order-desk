@@ -31,6 +31,13 @@ Still to come:
   (P-21/D-107). Stop 3 is built and was run on the test bench; stop 4, the producer's
   overnight run, is to come (`docs/stop-4-overnight-run.md`).
 
+Producer findings of 15 Dec 2026 (`../Some_Changes_to_Order_Desk.docx`, `../R11-intake.patch`),
+taken in on 19 Dec 2026: R11 (a bed or sub over 180 s with a pool of 1 may start with generative
+audio on: it has no Gemini place, so no Lyria take is ever made for it); the Gemini page names
+layers with no instrument, and Lyria's copyright block is explained in plain words and stops
+only that take; one volume slider on every player; what to do when a check mix fails; drag and
+drop for the spec sheet.
+
 ## Run it
 
 ```powershell

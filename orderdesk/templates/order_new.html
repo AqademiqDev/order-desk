@@ -8,7 +8,9 @@
   {% if sheet_error %}<div class="notice bad">{{ sheet_error }}</div>{% endif %}
   <form method="post" action="/sheets" enctype="multipart/form-data">
     <div class="row">
-      <div style="flex:2 1 320px"><label>Spec sheet (PDF, Word or text)</label><input type="file" name="sheet" accept=".pdf,.docx,.txt,.md" required></div>
+      <div style="flex:2 1 320px"><label for="sheet-file">Spec sheet (PDF, Word or text)</label>
+        <div class="drop" data-drop-for="sheet-file"><input type="file" id="sheet-file" name="sheet" accept=".pdf,.docx,.txt,.md" required>
+          <span class="drop-hint">or drop the file here</span></div></div>
       <div style="align-self:end"><button type="submit" {{ 'disabled' if not runner.on }}>Read the sheet</button></div>
     </div>
   </form>

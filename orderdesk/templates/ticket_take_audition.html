@@ -6,6 +6,7 @@
 <h1>Take audition</h1>
 <p class="dim">{{ takes|length }} take{{ 's' if takes|length != 1 }} · {{ batch.model }}{% if batch.simulated %} · test data{% endif %}. Keep the takes worth using: split them into stems, or keep a solo-instrument take whole with no split. Change keeps the take and opens the Gemini page with your note on the prompt (new takes are paid; the cost shows first). Tossed takes move to _to_delete.</p>
 {% if error %}<div class="notice bad">{{ error }}</div>{% endif %}
+{% if batch.error %}<div class="notice warn">{{ batch.error }}</div>{% endif %}
 <div class="card"><label>Prompt</label>{{ batch.prompt }}</div>
 <form method="post" action="/listen/{{ t.id }}">
 <table>

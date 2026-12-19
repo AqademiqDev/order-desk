@@ -330,7 +330,18 @@ class Desk:
                                                        "completed": completed,
                                                        "kept_files": saved})))
             raise
+        blocked = int(getattr(self.generator, "last_blocked", 0) or 0)
+        # A take the copyright check stopped returned no audio: counted like any call that
+        # failed (above), so the batch costs the takes that came back.
+        note = lyria.blocked_words(blocked, b["n_takes"]) if blocked else None
         with self.db.conn() as c:
+            if note:
+                c.execute("UPDATE batches SET error=?, cost_usd=? WHERE id=?",
+                          (note, 0.0 if b["simulated"] else prompts.cost(b["model"], len(takes)),
+                           batch_id))
+                c.execute("INSERT INTO events(at, person, order_id, what, detail_json) VALUES"
+                          " (?,?,?,?,?)", (now(), "desk", o["id"], "takes blocked",
+                                           json.dumps({"batch": batch_id, "blocked": blocked})))
             for t in takes:
                 info = cf.sf.info(str(t.path))
                 raw = Path(t.raw_path) if t.raw_path else None

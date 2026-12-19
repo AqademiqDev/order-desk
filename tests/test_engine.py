@@ -228,6 +228,28 @@ def test_the_desk_runs_a_check_and_the_ear_passes_each_mix(desk, order_id, setti
                                            "by": "Operator", "at": c["mixes"]["neutral"]["at"]}
     assert c["ear"] == "1 mix failed"
     assert not [x for x in desk.open_tickets() if x["kind"] == "check_mix"]
+    # The check page says what to do next, pointing at the layers that mix brings up.
+    from fastapi.testclient import TestClient
+    from orderdesk.main import create_app
+    with TestClient(create_app(settings, desk, start_workers=False)) as cl:
+        cl.post("/person", data={"name": "Producer", "next": "/orders"})
+        page = cl.get(f"/checks/{cid}").text
+    assert "A mix failed by ear: what to do next." in page
+    assert "the sub comes up" in page and "the pulse is still busy" in page
+
+
+def test_what_to_do_when_a_mix_fails():
+    members = [{"role": r, "label": f"LNL_Z1_{r}.wav", "origin": "factory"}
+               for r in ("bed", "sub", "pulse", "lead", "air")]
+    c = {"members": members, "mixes": {
+        "neutral": {"verdict": "pass", "note": ""},
+        "arousal-1.0": {"verdict": "fail", "note": "the wind noise is too loud"}}}
+    [h] = ck.fail_help(c)
+    assert h["mix"] == "Arousal 1.0, the rest neutral" and h["note"] == "the wind noise is too loud"
+    assert [s["role"] for s in h["stems"]] == ["pulse", "lead", "air"]
+    assert "pulse, lead and air come up" in h["moves"]
+    assert ck.fail_help({"members": members, "mixes": {}}) == []
+    assert set(ck.MIX_MOVES) == set(ck.MIXES)
 
 
 def test_a_check_needs_the_engine_build(desk, order_id, settings, tmp_path):

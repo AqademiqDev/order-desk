@@ -12,6 +12,7 @@
 <form method="post" action="/orders/{{ o.id }}/gemini" class="card" id="send-form" data-real="{{ 0 if simulated else 1 }}">
   <label>Prompt (drafted from the order; edit freely)</label>
   <textarea name="prompt" rows="6">{{ prompt }}</textarea>
+  {% if bare %}<p class="flag" style="font-size:13px">No instrument is named for {{ bare|join(', ') }} on the order's cards, so the draft describes {{ 'that layer' if bare|length == 1 else 'those layers' }} only in general words. A prompt like that was stopped by Lyria's copyright check; name an instrument for each layer here before sending.</p>{% endif %}
   <p class="dim" style="font-size:13px">Instrumental only. No client or venue name may appear: the desk checks before sending.</p>
   <div class="row">
     <div><label>Model</label>

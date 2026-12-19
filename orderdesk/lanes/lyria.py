@@ -63,6 +63,23 @@ class LyriaError(RuntimeError):
         self.saved = saved or []
 
 
+# Lyria's copyright check: a 400 whose error code is "recitation" ("Request blocked due to
+# copyright/recitation content"). Seen 10 Dec 2026 on a drafted prompt with no instruments;
+# the producer's edit naming an instrument for each layer then went through.
+def is_recitation_block(e: BaseException) -> bool:
+    text = f"{type(e).__name__}: {e}".lower()
+    return "recitation" in text
+
+
+def blocked_words(blocked: int, n: int) -> str:
+    """The plain words for takes Lyria's copyright check stopped."""
+    which = "Every take" if blocked == n else f"{blocked} of {n} takes"
+    return (f"{which} stopped by Lyria's copyright check: what it was making came too close "
+            "to existing music. The order is fine. Change the prompt and send again, for "
+            "example name an instrument for each layer and give it a texture or mood of its "
+            "own.")
+
+
 class KeyFileError(SystemExit):
     pass
 
@@ -118,6 +135,7 @@ class LyriaGenerator:
             raise SystemExit(f"Unknown Lyria backend {backend!r}; use one of {BACKENDS}.")
         self.backend = backend
         self.timeout_s = timeout_s
+        self.last_blocked = 0  # Takes the copyright check stopped in the last generate().
         self._client: Any = None
         self._key = ""
         self.key_file: Path | None = None
@@ -174,6 +192,8 @@ class LyriaGenerator:
         out_dir.mkdir(parents=True, exist_ok=True)
         takes: list[Take] = []
         saved: list[Path] = []
+        self.last_blocked = 0
+        last_msg = ""
         for i in range(n):
             index = first_index + i
             try:
@@ -182,6 +202,12 @@ class LyriaGenerator:
                 raise LyriaError(self._scrub(str(e)), completed=len(takes), saved=saved) from None
             except Exception as e:  # The SDK's API, network and timeout errors.
                 msg = self._scrub(f"{type(e).__name__}: {e}")
+                if is_recitation_block(e):
+                    # Blocked, not cut off: nothing came back, and the next take is its own
+                    # request the person already confirmed, so the batch carries on.
+                    self.last_blocked += 1
+                    last_msg = msg
+                    continue
                 raise LyriaError(f"Take {i + 1} of {n} failed. {msg}", completed=len(takes),
                                  saved=saved) from None
             stem = out_dir / f"take-{index:03d}"
@@ -194,6 +220,9 @@ class LyriaGenerator:
                                  completed=len(takes) + 1, saved=saved + written) from None
             saved += kept
             takes.append(take)
+        if not takes and self.last_blocked:
+            raise LyriaError(blocked_words(self.last_blocked, n) + f" ({last_msg})",
+                             completed=0, saved=saved)
         return takes
 
     def _write(self, raw: bytes, mime: str, stem: Path) -> tuple[Take, list[Path]]:

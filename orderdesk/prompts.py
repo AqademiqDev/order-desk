@@ -57,6 +57,13 @@ def draft(order: dict, cards: list[dict]) -> str:
     return " ".join(parts)
 
 
+def layers_without_instruments(cards: list[dict]) -> list[str]:
+    """The roles whose card names no instrument: the draft can only describe them in general
+    words. Such a draft was stopped by Lyria's copyright check on 10 Dec 2026; the same order
+    went through once the producer named an instrument for each layer."""
+    return [c["role"] for c in cards if not (c.get("instruments") or "").strip()]
+
+
 def names_in_prompt(prompt: str, names: list[str]) -> list[str]:
     """Return the protected names that appear in the prompt (case and spacing ignored)."""
     found = []

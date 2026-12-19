@@ -264,6 +264,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
             prompt = prompt + " " + note.strip()
         return page(request, "gemini.html", o=desk.order(oid), prompt=prompt,
                     model="lyria-3-pro-preview", n=min(2, settings.max_takes_per_request), errors=[],
+                    bare=prompts.layers_without_instruments(desk.cards(oid)),
                     **_spend(desk, settings, oid))
 
     @app.post("/orders/{oid}/gemini", response_class=HTMLResponse)
@@ -276,7 +277,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
             desk.request_takes(p, oid, model, n, prompt)
         except DeskError as e:
             return page(request, "gemini.html", o=desk.order(oid), prompt=prompt, model=model,
-                        n=n, errors=[str(e)], **_spend(desk, settings, oid))
+                        n=n, errors=[str(e)], bare=[], **_spend(desk, settings, oid))
         return RedirectResponse(f"/orders/{oid}", 303)
 
     # ----- the factory lane (the runner, step 3) -----
@@ -725,7 +726,7 @@ def create_app(settings: Settings | None = None, desk: Desk | None = None,
         t = desk.db.one("SELECT id FROM tickets WHERE kind='check_mix' AND ref_id=? AND"
                         " status='open'", cid)
         return page(request, "check.html", c=c, o=desk.order(c["order_id"]), mix_names=ck.MIXES,
-                    open_ticket=t["id"] if t else None,
+                    open_ticket=t["id"] if t else None, fail_help=ck.fail_help(c),
                     job=next((j for j in desk.jobs() if j["kind"] == "engine_check" and
                               json.loads(j["payload_json"]).get("check_id") == cid), None))
 

@@ -131,8 +131,9 @@ There are two ways in, both from **Orders → New order**.
 
 #### 1a. From the client's spec sheet (the usual way)
 
-1. Drop the spec sheet: **PDF, Word (`.docx`) or plain text**. Order Desk keeps it under
-   `data/sheets/<n>/` with its SHA-256.
+1. Drop the spec sheet on the dashed box (or choose it): **PDF, Word (`.docx`) or plain
+   text**. Dropping only fills the field; nothing is read until you press **Read the sheet**.
+   Order Desk keeps it under `data/sheets/<n>/` with its SHA-256.
 2. Claude reads it (one call, read-only, capped at USD 1, signed in with the plan, about a
    minute). The call can do nothing but read the sheet.
 3. The **summary page** shows the order as read. Every value has the sheet's own words and
@@ -191,7 +192,7 @@ The high-pass and the pocket run round the loop, so their start is never heard a
 |---|---|---|
 | Role | `bed`, `sub`, `pulse`, `lead`, `air` | `bed` and `sub` are always there (they always play). The others are ticked on when used. One card per role. |
 | Length | The loop length | Whole seconds or whole beats. **30 s or shorter**, unless the role joins a factory stem's pool (see the next row). Lengths must be **coprime** across the zone (no shared factor; distinct primes such as 29, 23, 19, 17, 13 are easiest), so the mix repeats only after a very long time. A role that is not joining a factory pool must not reuse a factory length. |
-| Matches a factory stem | Tick when the role joins a factory stem's pool | The loop then takes that stem's length, which may be over 30 s (up to 180 s, the most a Lyria take can loop; longer only with generative audio off). Shared factors with factory lengths only warn. |
+| Matches a factory stem | Tick when the role joins a factory stem's pool | The loop then takes that stem's length, which may be over 30 s (up to 180 s, the most a Lyria take can loop; longer only with generative audio off, or with a pool of 1, which has no Gemini place). Shared factors with factory lengths only warn. |
 | Pool | 1 to 4 | How many stems the role holds. One place always stays for a factory stem, so a pool of 1 leaves no room for a Gemini loop (warned). |
 | Target LUFS | Defaults: bed −20, sub −24, pulse −23, lead −22, air −25 | Balance targets between roles at the neutral state. The engine sets the room's overall level itself, and its stem check has the final word. |
 | Instruments, Notes | Free text | Carried with the card. |
@@ -267,11 +268,21 @@ the factory stem doesn't take: a pool of 3 has 2 Gemini places.
      **30 second clip** (`lyria-3-clip-preview`, USD 0.04). Full takes give conform more to
      choose from.
    - Pick how many (1 to `max_takes_per_request`, 4 by default).
-   - Check the prompt. It is drafted from the order (vibe, key, tempo, the role's words, and
-     "Instrumental only, no vocals"). Edit it freely. A prompt that names the client or venue
-     is refused.
+   - Check the prompt. It is drafted from the order (vibe, key, tempo, the role's words, each
+     card's instruments, and "Instrumental only, no vocals"). Edit it freely. A prompt that
+     names the client or venue is refused. If a card names no instrument, the page says which
+     layers are left in general words: name an instrument for each. A draft like that was
+     stopped by Lyria's copyright check on 10 Dec 2026, and went through once instruments
+     were named.
+   - **Lyria's copyright check** can stop a take ("blocked due to copyright/recitation
+     content"): what it was making came too close to existing music. Nothing comes back for
+     that take and it is counted as not charged; the request's other takes are still made.
+     The take audition (or the failed request, if every take was stopped) says so in plain
+     words. Change the prompt and ask again.
    - The cost is shown before anything is sent, and the caps are checked.
-2. **Take audition** (a Listen ticket). Hear each take and choose one of four:
+2. **Take audition** (a Listen ticket). Hear each take and choose one of four. Every player has
+   a volume slider; it is one volume for all players, kept between pages, so sounds are
+   always compared at the same level. It changes only how loud the browser plays.
    - **Split:** keep it and split it into instrument stems.
    - **Use whole:** keep it and use the whole take as one stem, with no split (for a
      solo-instrument prompt).
@@ -367,6 +378,23 @@ some loops are accepted), open the order's **Engine check** page.
    - Cognitive load 1.0, the rest neutral
    - Readiness 0, the rest neutral
 4. **Check mix ticket** (Listen): pass or fail each mix, with a note.
+
+**When a mix fails.** The check page says what to do next. It names the layers that mix
+brings up (from the engine's own mapping), and the zone's stems in them, so the note can be
+matched to a stem:
+
+| Mix | What it moves | Look first at |
+|---|---|---|
+| Neutral | every layer at its resting level | any layer |
+| Arousal 1.0 | pulse, lead and air come up, the sound gets brighter | pulse, lead, air |
+| Cognitive load 1.0 | the bed comes up; pulse, lead and air drop back or out | bed |
+| Readiness 0 | the sub comes up; the other layers come down | sub |
+
+Then fix the stem where it was made: a **factory** stem (recorded sounds included) is changed
+in the factory (for a level, lower its target level in its spec and make it again) and comes
+back in a new delivery. An accepted **Gemini** loop can't be changed or taken out in Order
+Desk yet: ask the developer. Then run a new engine check on the new zone folder and hear its
+four mixes again. The failed check stays on record and can't go into a package.
 
 A zone is ready for the package only when the stem check **passed** and **all four mixes were
 passed by ear**. Nothing in the delivery or the engine is changed.

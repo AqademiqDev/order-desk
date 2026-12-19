@@ -122,6 +122,19 @@
     return { peaks: out, duration: buf.duration };
   }
 
+  // One volume for every player, kept between pages: two sounds are always compared at the
+  // same level. It changes only how loud the browser plays; files and readings are untouched.
+  const VOL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6h2.2L8 3.2v9.6L4.7 10H2.5z"/><path class="w1" d="M10.3 5.6a3.4 3.4 0 0 1 0 4.8"/><path class="w2" d="M12 3.9a5.8 5.8 0 0 1 0 8.2"/></svg>';
+  let volume = 1;
+  try { const v = parseFloat(localStorage.getItem("od-volume")); if (v >= 0 && v <= 1) volume = v; } catch (e) { /* private mode */ }
+  const volumes = [];
+  function setVolume(v, from) {
+    volume = Math.min(1, Math.max(0, v));
+    document.querySelectorAll("audio").forEach(a => { a.volume = volume; });
+    volumes.forEach(r => { if (r !== from) r.value = volume; r.closest(".vol").classList.toggle("muted", volume === 0); });
+    try { localStorage.setItem("od-volume", String(volume)); } catch (e) { /* private mode */ }
+  }
+
   const players = [];
   function enhance(audio) {
     audio.classList.add("enhanced");
@@ -131,8 +144,14 @@
     p.innerHTML = '<button type="button" class="pp" aria-label="Play">' + ICONS + "</button>" +
       '<div class="wave" tabindex="0" role="slider" aria-label="Position" aria-valuemin="0" aria-valuenow="0">' +
       '<canvas></canvas><div class="marks"></div><div class="hover"></div><div class="tip">0:00</div></div>' +
-      '<div class="time"><b>0:00</b> / --:--</div>';
+      '<div class="time"><b>0:00</b> / --:--</div>' +
+      '<label class="vol" title="Volume: how loud it plays here, the same for every player">' + VOL_ICON +
+      '<input type="range" min="0" max="1" step="0.05" aria-label="Volume"></label>';
     audio.after(p);
+    const vol = p.querySelector(".vol input");
+    vol.value = volume; audio.volume = volume; volumes.push(vol);
+    vol.closest(".vol").classList.toggle("muted", volume === 0);
+    vol.addEventListener("input", () => setVolume(parseFloat(vol.value), vol));
     const pp = $(".pp", p), wave = $(".wave", p), canvas = $("canvas", p), tip = $(".tip", p),
           hover = $(".hover", p), time = $(".time", p), marksBox = $(".marks", p);
     const st = { peaks: null, duration: NaN, pending: null, raf: 0 };
@@ -325,6 +344,40 @@
     form.addEventListener("change", touch);
     paint();
   });
+
+  // ----- dropping a file on a file field (the spec sheet) -----
+  // The drop only fills the field; nothing is sent until the person presses the button.
+  document.querySelectorAll(".drop[data-drop-for]").forEach(zone => {
+    const input = document.getElementById(zone.dataset.dropFor);
+    const hint = zone.querySelector(".drop-hint");
+    if (!input) return;
+    const ok = name => {
+      const exts = (input.accept || "").split(",").map(x => x.trim().toLowerCase()).filter(Boolean);
+      return !exts.length || exts.some(x => name.toLowerCase().endsWith(x));
+    };
+    const over = e => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; zone.classList.add("over"); };
+    zone.addEventListener("dragenter", over);
+    zone.addEventListener("dragover", over);
+    zone.addEventListener("dragleave", e => { if (!zone.contains(e.relatedTarget)) zone.classList.remove("over"); });
+    zone.addEventListener("drop", e => {
+      e.preventDefault(); zone.classList.remove("over");
+      const f = e.dataTransfer.files;
+      if (!f || f.length !== 1) { hint.textContent = "Drop one file."; zone.classList.add("refused"); return; }
+      if (!ok(f[0].name)) { hint.textContent = f[0].name + " is not a PDF, Word or text file."; zone.classList.add("refused"); return; }
+      const dt = new DataTransfer(); dt.items.add(f[0]); input.files = dt.files;
+      zone.classList.remove("refused"); hint.textContent = "Ready: " + f[0].name;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    input.addEventListener("change", () => {
+      if (input.files.length) { zone.classList.remove("refused"); hint.textContent = "Ready: " + input.files[0].name; }
+    });
+  });
+  // A file dropped anywhere else must not open in the tab and lose the page.
+  if (document.querySelector(".drop[data-drop-for]")) {
+    ["dragover", "drop"].forEach(k => window.addEventListener(k, e => {
+      if (!e.target.closest || !e.target.closest(".drop")) e.preventDefault();
+    }));
+  }
 
   // ----- the Listen badge, and reloading a waiting page when the machine finishes -----
   const badge = document.getElementById("listen-badge");
